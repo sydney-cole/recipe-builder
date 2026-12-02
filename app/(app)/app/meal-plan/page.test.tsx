@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MealPlanPage from "./page";
@@ -11,8 +12,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: (_query: unknown, args: unknown) => {
+  useQuery: (query: FunctionReference<"query">, args: unknown) => {
     if (args === "skip" || args === undefined) return undefined;
+    if (getFunctionName(query) === "mealPlanGrocery:preview") return { cooks: [], notIncluded: [] };
     if ("endDate" in (args as object)) {
       mocks.ranges.push(args);
       return mocks.entries;
@@ -108,7 +110,7 @@ describe("MealPlanPage", () => {
     expect(screen.getByRole("dialog", { name: "Add lunch" })).toBeInTheDocument();
   });
 
-  it("opens the list already made for the week, or rebuilds it from the plan", async () => {
+  it("opens the list already made for the week, or updates it from the plan", async () => {
     const user = userEvent.setup();
     mocks.listId = "list-1";
     mocks.entries = [{ _id: "d", date: "2026-11-19", slot: "breakfast", title: "Toast", isLeftovers: false, groceryItems: ["bread"], recipe: null }];
@@ -116,7 +118,7 @@ describe("MealPlanPage", () => {
 
     expect(screen.queryByRole("button", { name: "Create grocery list" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open grocery list" })).toHaveAttribute("href", "/app/grocery-lists/list-1");
-    await user.click(screen.getByRole("button", { name: "Rebuild from plan" }));
-    expect(screen.getByRole("button", { name: "Replace grocery list" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Update from plan" }));
+    expect(screen.getByRole("button", { name: "Update grocery list" })).toBeInTheDocument();
   });
 });

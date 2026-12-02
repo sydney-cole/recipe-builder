@@ -7,11 +7,21 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { groceryCategory } from "./lib/groceryCategory";
+import {
+  canonicalIngredientName,
+  combinedNotes,
+  groceryIngredient,
+  groceryItemForDisplay,
+  ingredientMatchKey,
+  mergedAmount,
+  normalizedIngredientUnit,
+  normalizeIngredientName,
+  scaledIngredient,
+  validQuantity,
+} from "./lib/groceryMerge";
 import { parseManualIngredient } from "./lib/manualIngredient";
 import { requireUser } from "./lib/auth";
-import { mealPlanEntriesInRange, validateDateRange } from "./lib/mealPlan";
 import { canAccessRecipe } from "./lib/recipeAccess";
-import { normalizeIngredientName } from "./lib/ingredientName";
 
 const groceryListStatus = v.union(
   v.literal("active"),
@@ -41,6 +51,7 @@ const groceryListValidator = v.object({
   sourceRecipeTitle: v.optional(v.string()),
   sourceRecipeIds: v.optional(v.array(v.id("recipes"))),
   mealPlanStartDate: v.optional(v.string()),
+  mealPlanSyncedAt: v.optional(v.number()),
   status: groceryListStatus,
   completedAt: v.optional(v.number()),
   createdAt: v.number(),
@@ -60,6 +71,9 @@ const groceryListItemValidator = v.object({
   notes: v.optional(v.string()),
   isChecked: v.boolean(),
   sortOrder: v.number(),
+  planKey: v.optional(v.string()),
+  planQuantityText: v.optional(v.string()),
+  planUnit: v.optional(v.string()),
   createdAt: v.number(),
   updatedAt: v.number(),
 });
@@ -73,8 +87,6 @@ const TEXT_FIELDS = {
 type TextField = keyof typeof TEXT_FIELDS;
 
 const MAX_LIST_ITEMS = 500;
-const EGG_NAME = /^(?:(?:extra )?large|medium|small|jumbo)? ?eggs?$/;
-const PLAIN_QUANTITY_TEXT = /^\d+(?:\.\d+)?(?:\s+\d+\/\d+)?$|^\d+\/\d+$/;
 
 function optionalTextField(field: TextField, value: string | null | undefined) {
   if (value === null || value === undefined) return undefined;
@@ -96,7 +108,7 @@ function optionalTextFields(values: Partial<Record<TextField, string | null>>) {
   };
 }
 
-function validListName(value: string) {
+export function validListName(value: string) {
   const name = value.trim();
   if (name.length === 0 || name.length > 200) {
     throw new Error("List name must be between 1 and 200 characters");
@@ -110,98 +122,6 @@ function validItemName(value: string) {
     throw new Error("Item name must be between 1 and 300 characters");
   }
   return name;
-}
-
-function comparableName(value: string) {
-  return value.replace(/[‐‑‒–—-]/g, " ").replace(/\s+/g, " ");
-}
-
-function canonicalIngredientName(value: string) {
-  const name = normalizeIngredientName(value);
-  const comparable = comparableName(name);
-
-  if (EGG_NAME.test(comparable)) return "eggs";
-  if (/^(?:all purpose )?flour$/.test(comparable)) return "flour";
-  if (/^(?:kosher )?salt$/.test(comparable)) return "salt";
-
-  return name;
-}
-
-const unitAliases: Record<string, string> = {
-  teaspoon: "tsp", teaspoons: "tsp", tsp: "tsp", tsps: "tsp",
-  tablespoon: "tbsp", tablespoons: "tbsp", tbsp: "tbsp", tbsps: "tbsp",
-  cup: "cup", cups: "cup",
-  milliliter: "ml", milliliters: "ml", millilitre: "ml", millilitres: "ml", ml: "ml",
-  liter: "l", liters: "l", litre: "l", litres: "l", l: "l",
-  gram: "g", grams: "g", g: "g",
-  kilogram: "kg", kilograms: "kg", kg: "kg",
-  ounce: "oz", ounces: "oz", oz: "oz",
-  pound: "lb", pounds: "lb", lb: "lb", lbs: "lb",
-};
-
-const unitConversions: Record<string, { family: "volume" | "weight"; factor: number }> = {
-  tsp: { family: "volume", factor: 4.92892159375 },
-  tbsp: { family: "volume", factor: 14.78676478125 },
-  cup: { family: "volume", factor: 236.5882365 },
-  ml: { family: "volume", factor: 1 },
-  l: { family: "volume", factor: 1_000 },
-  g: { family: "weight", factor: 1 },
-  kg: { family: "weight", factor: 1_000 },
-  oz: { family: "weight", factor: 28.349523125 },
-  lb: { family: "weight", factor: 453.59237 },
-};
-
-function normalizedIngredientUnit(ingredientName: string, value?: string) {
-  if (!value?.trim()) return undefined;
-  const unit = normalizeIngredientName(value).replace(/[().]/g, "").trim();
-  if (canonicalIngredientName(ingredientName) === "eggs" && EGG_NAME.test(comparableName(unit))) {
-    return undefined;
-  }
-  return unitAliases[unit] ?? unit;
-}
-
-function unitFamily(ingredientName: string, unit?: string) {
-  const normalized = normalizedIngredientUnit(ingredientName, unit);
-  if (normalized === undefined) return "count";
-  return unitConversions[normalized]?.family ?? normalized;
-}
-
-function convertQuantity(
-  quantity: number,
-  ingredientName: string,
-  fromUnit?: string,
-  toUnit?: string,
-) {
-  const from = normalizedIngredientUnit(ingredientName, fromUnit);
-  const to = normalizedIngredientUnit(ingredientName, toUnit);
-  if (from === to) return quantity;
-  if (from === undefined || to === undefined) return undefined;
-  const fromConversion = unitConversions[from];
-  const toConversion = unitConversions[to];
-  if (!fromConversion || !toConversion || fromConversion.family !== toConversion.family) {
-    return undefined;
-  }
-  return quantity * fromConversion.factor / toConversion.factor;
-}
-
-function formattedQuantity(value: number) {
-  return Number(value.toFixed(4)).toString();
-}
-
-function ingredientMatchKey(item: {
-  name: string;
-  normalizedName?: string;
-  unit?: string;
-}) {
-  const ingredient = canonicalIngredientName(item.normalizedName || item.name);
-  return `${ingredient}\u0000${unitFamily(ingredient, item.unit)}`;
-}
-
-function validQuantity(value: number) {
-  if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
-    throw new Error("Quantity must be between 0 and 1000000");
-  }
-  return value;
 }
 
 function validatedSortOrder(value: number) {
@@ -219,19 +139,6 @@ function validateRequestId(value: string) {
   return requestId;
 }
 
-function strictNumericQuantity(item: {
-  quantity?: number;
-  quantityText?: string;
-}) {
-  if (item.quantity !== undefined && Number.isFinite(item.quantity)) {
-    return item.quantity;
-  }
-  const quantityText = item.quantityText?.trim();
-  if (!quantityText || !/^\d+(?:\.\d+)?$/.test(quantityText)) return undefined;
-  const parsed = Number(quantityText);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
 function validatedServingsMultiplier(value: number | undefined) {
   if (value === undefined) return 1;
   if (!Number.isFinite(value) || value < 0.01 || value > 100) {
@@ -240,94 +147,12 @@ function validatedServingsMultiplier(value: number | undefined) {
   return value;
 }
 
-function scaledIngredient<
-  T extends { quantity?: number; quantityText?: string },
->(ingredient: T, multiplier: number): T {
-  if (multiplier === 1) return ingredient;
-  const amount = strictNumericQuantity(ingredient);
-  if (amount === undefined) return ingredient;
-  const quantity = validQuantity(amount * multiplier);
-  return { ...ingredient, quantity, quantityText: formattedQuantity(quantity) };
-}
-
-async function catalogCategory(
+export async function catalogCategory(
   ctx: QueryCtx | MutationCtx,
   ingredientId: Id<"ingredients"> | undefined,
 ) {
   if (ingredientId === undefined) return undefined;
   return groceryCategory((await ctx.db.get(ingredientId))?.category);
-}
-
-function displayedQuantity(item: { quantity?: number; quantityText?: string }) {
-  return item.quantityText?.trim() || item.quantity?.toString();
-}
-
-function combinedNotes(first?: string, second?: string) {
-  const notes = [first?.trim(), second?.trim()].filter(
-    (note): note is string => Boolean(note),
-  );
-  return [...new Set(notes)].join(" • ").slice(0, 500) || undefined;
-}
-
-function mergedQuantity(
-  existing: { quantity?: number; quantityText?: string; unit?: string },
-  incoming: { name: string; quantity?: number; quantityText?: string; unit?: string },
-) {
-  const currentAmount = strictNumericQuantity(existing);
-  const incomingAmount = strictNumericQuantity(incoming);
-  const convertedIncoming = incomingAmount === undefined
-    ? undefined
-    : convertQuantity(incomingAmount, incoming.name, incoming.unit, existing.unit);
-  if (currentAmount !== undefined && convertedIncoming !== undefined) {
-    const total = validQuantity(currentAmount + convertedIncoming);
-    return { quantity: total, quantityText: formattedQuantity(total) };
-  }
-  const quantities = [displayedQuantity(existing), displayedQuantity(incoming)].filter(
-    (quantity): quantity is string => Boolean(quantity),
-  );
-  return { quantity: undefined, quantityText: quantities.join(" + ").slice(0, 100) || undefined };
-}
-
-function hasQuantity(item: { quantity?: number; quantityText?: string; unit?: string }) {
-  return item.quantity !== undefined || Boolean(item.quantityText) || Boolean(item.unit);
-}
-
-function normalizedGroceryItem<
-  T extends { name: string; quantity?: number; quantityText?: string; unit?: string },
->(item: T) {
-  const lowercaseName = normalizeIngredientName(item.name);
-  const canonicalName = canonicalIngredientName(lowercaseName);
-  const name = canonicalName === "eggs" ? canonicalName : lowercaseName;
-  const quantityText =
-    item.quantity !== undefined && item.quantityText && !PLAIN_QUANTITY_TEXT.test(item.quantityText.trim())
-      ? formattedQuantity(item.quantity)
-      : item.quantityText;
-  return {
-    ...item,
-    name,
-    normalizedName: name,
-    quantityText,
-    unit: normalizedIngredientUnit(canonicalName, item.unit),
-  };
-}
-
-function groceryIngredient(item: Doc<"recipeIngredients">) {
-  if (hasQuantity(item)) return normalizedGroceryItem(item);
-  const parsed = parseManualIngredient(item.originalText);
-  if (parsed.quantity === undefined) {
-    const name = normalizeIngredientName(item.name);
-    return { ...item, name, normalizedName: name };
-  }
-  return {
-    ...item,
-    ingredientId: undefined,
-    name: parsed.name,
-    normalizedName: parsed.normalizedName,
-    quantity: parsed.quantity,
-    quantityText: parsed.quantityText,
-    unit: parsed.unit,
-    preparation: parsed.preparation,
-  };
 }
 
 type GroceryIngredient = ReturnType<typeof groceryIngredient>;
@@ -391,7 +216,7 @@ async function requiredRecipeIngredients(
     .map((ingredient) => scaledIngredient(ingredient, multiplier));
 }
 
-function sourceRecipeIdsOf(lists: Doc<"groceryLists">[], ...extra: Id<"recipes">[]) {
+export function sourceRecipeIdsOf(lists: Doc<"groceryLists">[], ...extra: Id<"recipes">[]) {
   return [...new Set([
     ...lists.flatMap((list) => [
       ...(list.sourceRecipeIds ?? []),
@@ -401,7 +226,7 @@ function sourceRecipeIdsOf(lists: Doc<"groceryLists">[], ...extra: Id<"recipes">
   ])].slice(0, 500);
 }
 
-async function deleteItemWithSources(
+export async function deleteItemWithSources(
   ctx: MutationCtx,
   itemId: Id<"groceryListItems">,
 ) {
@@ -470,16 +295,6 @@ async function requireAccessibleRecipe(
   return recipe;
 }
 
-async function mealPlanList(ctx: QueryCtx, userId: Id<"users">, startDate: string) {
-  return await ctx.db
-    .query("groceryLists")
-    .withIndex("by_user_and_meal_plan_start", (q) =>
-      q.eq("userId", userId).eq("mealPlanStartDate", startDate),
-    )
-    .order("desc")
-    .first();
-}
-
 async function addRecipeIngredients(
   ctx: MutationCtx,
   list: Doc<"groceryLists">,
@@ -518,12 +333,10 @@ async function addRecipeIngredients(
     const sources = await ctx.db.query("groceryListItemSources").withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", existing._id)).take(100);
     if (sources.some((source) => source.recipeId === recipeId)) continue;
     const canonicalName = canonicalIngredientName(ingredient.name);
-    const targetUnit = normalizedIngredientUnit(canonicalName, existing.unit);
     await ctx.db.patch(existing._id, {
-      ...mergedQuantity({ ...existing, unit: targetUnit }, ingredient),
       name: canonicalName,
       normalizedName: canonicalName,
-      unit: targetUnit,
+      ...mergedAmount(canonicalName, existing, ingredient),
       notes: combinedNotes(existing.notes, ingredient.notes),
       isChecked: false,
       updatedAt: now,
@@ -531,45 +344,6 @@ async function addRecipeIngredients(
     await insertItemSource(ctx, existing._id, ingredient, addition);
   }
   await ctx.db.patch(listId, { sourceRecipeIds: sourceRecipeIdsOf([list], recipeId), updatedAt: now });
-}
-
-async function addManualItems(
-  ctx: MutationCtx,
-  listId: Id<"groceryLists">,
-  texts: string[],
-) {
-  const existingItems = await ctx.db
-    .query("groceryListItems")
-    .withIndex("by_list_and_order", (q) => q.eq("listId", listId))
-    .take(MAX_LIST_ITEMS + 1);
-  const existingByKey = new Map(existingItems.map((item) => [ingredientMatchKey(item), item]));
-  let nextSortOrder = existingItems.reduce((maximum, item) => Math.max(maximum, item.sortOrder), 0) + 1;
-  const now = Date.now();
-
-  for (const text of texts) {
-    const { name, normalizedName, quantity, quantityText, unit } =
-      normalizedGroceryItem(parseManualIngredient(text));
-    const item = { name, normalizedName, quantity, quantityText, unit };
-    const key = ingredientMatchKey(item);
-    const existing = existingByKey.get(key);
-    if (existing !== undefined) {
-      const merged = mergedQuantity(existing, item);
-      await ctx.db.patch(existing._id, { ...merged, updatedAt: now });
-      existingByKey.set(key, { ...existing, ...merged });
-      continue;
-    }
-    if (existingByKey.size >= MAX_LIST_ITEMS) throw new ConvexError("The grocery list is full");
-    const itemId = await ctx.db.insert("groceryListItems", {
-      listId,
-      ...item,
-      isChecked: false,
-      sortOrder: nextSortOrder++,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const inserted = await ctx.db.get(itemId);
-    if (inserted !== null) existingByKey.set(key, inserted);
-  }
 }
 
 export const listMine = query({
@@ -658,14 +432,14 @@ export const get = query({
       })),
     );
     const visibleItems = categorizedItems.map((item) => {
-      if (!sourcedItemIds.has(item._id) || hasQuantity(item)) {
-        return normalizedGroceryItem(item);
+      if (!sourcedItemIds.has(item._id) || item.quantity !== undefined || item.quantityText || item.unit) {
+        return groceryItemForDisplay(item);
       }
       const parsed = parseManualIngredient(item.name);
       if (parsed.quantity === undefined) {
-        return normalizedGroceryItem(item);
+        return groceryItemForDisplay(item);
       }
-      return normalizedGroceryItem({
+      return groceryItemForDisplay({
         ...item,
         name: parsed.name,
         normalizedName: parsed.normalizedName,
@@ -792,85 +566,6 @@ export const addRecipeToList = mutation({
     await requireAccessibleRecipe(ctx, userId, recipeId);
 
     await addRecipeIngredients(ctx, list, recipeId, multiplier);
-    return listId;
-  },
-});
-
-export const forMealPlan = query({
-  args: { startDate: v.string() },
-  returns: v.union(v.null(), v.id("groceryLists")),
-  handler: async (ctx, { startDate }) => {
-    const userId = await requireUser(ctx);
-    return (await mealPlanList(ctx, userId, startDate))?._id ?? null;
-  },
-});
-
-export const createFromMealPlan = mutation({
-  args: {
-    startDate: v.string(),
-    endDate: v.string(),
-    name: v.string(),
-    replaceExisting: v.optional(v.boolean()),
-  },
-  returns: v.id("groceryLists"),
-  handler: async (ctx, { startDate, endDate, name, replaceExisting }) => {
-    const userId = await requireUser(ctx);
-    const listName = validListName(name);
-    validateDateRange(startDate, endDate, 7);
-
-    const existing = await mealPlanList(ctx, userId, startDate);
-    if (existing !== null && !replaceExisting) return existing._id;
-
-    const entries = await mealPlanEntriesInRange(ctx, userId, startDate, endDate);
-    const multipliers = new Map<Id<"recipes">, number>();
-    const manualItems: string[] = [];
-    for (const entry of entries) {
-      if (entry.recipeId === undefined) manualItems.push(...(entry.groceryItems ?? []));
-      if (entry.recipeId === undefined || entry.isLeftovers) continue;
-      const recipe = await ctx.db.get(entry.recipeId);
-      if (
-        recipe === null ||
-        recipe.deletedAt !== undefined ||
-        !(await canAccessRecipe(ctx, userId, recipe))
-      ) {
-        continue;
-      }
-      const batches =
-        entry.servings !== undefined && recipe.servings !== undefined && recipe.servings > 0
-          ? entry.servings / recipe.servings
-          : 1;
-      const total = (multipliers.get(recipe._id) ?? 0) + batches;
-      if (total < 0.01 || total > 100) {
-        throw new ConvexError(`The planned servings for ${recipe.title} are too far from the recipe to scale`);
-      }
-      multipliers.set(recipe._id, total);
-    }
-    if (multipliers.size === 0 && manualItems.length === 0) {
-      throw new ConvexError("Nothing to buy is planned for this week");
-    }
-
-    const now = Date.now();
-    if (existing !== null) {
-      const items = await ctx.db
-        .query("groceryListItems")
-        .withIndex("by_list", (q) => q.eq("listId", existing._id))
-        .take(MAX_LIST_ITEMS);
-      await deleteListWithItems(ctx, existing, items, now);
-    }
-    const listId = await ctx.db.insert("groceryLists", {
-      userId,
-      needsInitialSave: true,
-      name: listName,
-      mealPlanStartDate: startDate,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
-    for (const [recipeId, multiplier] of multipliers) {
-      const list = await ctx.db.get(listId);
-      if (list !== null) await addRecipeIngredients(ctx, list, recipeId, multiplier);
-    }
-    await addManualItems(ctx, listId, manualItems);
     return listId;
   },
 });
@@ -1044,7 +739,9 @@ export const combineLists = mutation({
         continue;
       }
 
-      Object.assign(existing, mergedQuantity(existing, item));
+      const amount = mergedAmount(item.name, existing, item);
+      existing.quantity = amount.quantity;
+      existing.quantityText = amount.quantityText;
       existing.notes = combinedNotes(existing.notes, item.notes);
       const canonicalName = canonicalIngredientName(item.name);
       existing.name = canonicalName;

@@ -40,7 +40,7 @@ export default function MealPlanPage() {
     weekStart === null ? "skip" : { startDate: weekStart, endDate: addDays(weekStart, 6) },
   );
   const groceryListId = useQuery(
-    api.groceryLists.forMealPlan,
+    api.mealPlanGrocery.forWeek,
     weekStart === null ? "skip" : { startDate: weekStart },
   ) ?? null;
   const hasGroceries = (entries ?? []).some((entry) =>
@@ -61,7 +61,7 @@ export default function MealPlanPage() {
           ) : (
             <div className="cluster">
               <Button asChild><Link href={`/app/grocery-lists/${groceryListId}`}><ShoppingBasket size={17} />Open grocery list</Link></Button>
-              <Button variant="secondary" disabled={!hasGroceries} onClick={() => setReviewOpen(true)}>Rebuild from plan</Button>
+              <Button variant="secondary" onClick={() => setReviewOpen(true)}>Update from plan</Button>
             </div>
           )
         }

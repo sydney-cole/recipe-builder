@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddMealDialog } from "./add-meal-dialog";
@@ -10,12 +11,16 @@ import { weekDays, type MealPlanEntry } from "@/lib/meal-plan";
 
 const mocks = vi.hoisted(() => ({
   recipes: undefined as unknown,
+  preview: undefined as unknown,
   mutation: vi.fn(),
   push: vi.fn(),
 }));
 
 vi.mock("convex/react", () => ({
-  useQuery: (_query: unknown, args: unknown) => (args === "skip" ? undefined : mocks.recipes),
+  useQuery: (query: FunctionReference<"query">, args: unknown) => {
+    if (args === "skip") return undefined;
+    return getFunctionName(query) === "mealPlanGrocery:preview" ? mocks.preview : mocks.recipes;
+  },
   useMutation: () => mocks.mutation,
 }));
 
@@ -40,7 +45,8 @@ const chili = { id: "recipe-1", title: "Chili", servings: 4, isSaved: true };
 
 beforeEach(() => {
   mocks.recipes = [{ _id: "recipe-1", title: "Chili" }, { _id: "recipe-2", title: "Apple Oats" }];
-  mocks.mutation.mockReset().mockResolvedValue("list-1");
+  mocks.preview = { cooks: [], notIncluded: [] };
+  mocks.mutation.mockReset().mockResolvedValue({ listId: "list-1", created: true });
   mocks.push.mockReset();
 });
 
@@ -201,12 +207,20 @@ describe("GroceryReviewDialog", () => {
     entry({ _id: "early", recipe: chili, servings: 6 }),
     entry({ _id: "left", date: "2026-11-17", recipe: chili, isLeftovers: true }),
     entry({ _id: "text", title: "Eating out" }),
+    entry({ _id: "tacos", date: "2026-11-20", title: "Tacos" }),
     entry({ _id: "toast", date: "2026-11-19", slot: "breakfast", title: "Toast", groceryItems: ["bread", "jelly"] }),
   ];
 
   it("lists what will be cooked, adjusts servings, and creates the list", async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
+    mocks.preview = {
+      cooks: [
+        { entryId: "early", date: "2026-11-16", slot: "dinner", multiplier: 3, leftovers: [{ entryId: "left", date: "2026-11-17", slot: "dinner" }] },
+        { entryId: "late", date: "2026-11-18", slot: "dinner", multiplier: 1, leftovers: [] },
+      ],
+      notIncluded: [{ entryId: "tacos", date: "2026-11-20", slot: "dinner", title: "Tacos", reason: "no-recipe" }],
+    };
     render(<GroceryReviewDialog open onOpenChange={onOpenChange} weekStart="2026-11-15" entries={entries} />);
 
     const rows = within(screen.getByRole("list", { name: "Recipes to cook" })).getAllByRole("listitem");
@@ -215,7 +229,9 @@ describe("GroceryReviewDialog", () => {
     expect(rows[0]).toHaveTextContent("6 servings");
     expect(rows[1]).toHaveTextContent("Soup");
     expect(rows[1]).toHaveTextContent("1 batch");
-    expect(screen.getByText("Chili (Tue dinner)")).toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent("Also covers leftovers: Tue dinner");
+    expect(rows[1]).not.toHaveTextContent("leftovers");
+    expect(screen.getByText("Tacos (Fri dinner): no recipe or items to buy")).toBeInTheDocument();
     expect(screen.queryByText(/Eating out/)).toBeNull();
     expect(screen.getByText("bread, jelly (Toast, Thu breakfast)")).toBeInTheDocument();
 
@@ -225,12 +241,7 @@ describe("GroceryReviewDialog", () => {
     expect(mocks.mutation).toHaveBeenCalledWith({ entryId: "early", servings: 5 });
 
     await user.click(screen.getByRole("button", { name: "Create grocery list" }));
-    expect(mocks.mutation).toHaveBeenCalledWith({
-      startDate: "2026-11-15",
-      endDate: "2026-11-21",
-      name: "Meal plan: Nov 15 – Nov 21",
-      replaceExisting: false,
-    });
+    expect(mocks.mutation).toHaveBeenCalledWith({ startDate: "2026-11-15", name: "Meal plan: Nov 15 – Nov 21" });
     expect(mocks.push).toHaveBeenCalledWith("/app/grocery-lists/list-1");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -257,13 +268,18 @@ describe("GroceryReviewDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("offers to replace the list already made for the week", async () => {
+  it("updates the list already made for the week, even when nothing is left to buy", async () => {
     const user = userEvent.setup();
-    render(<GroceryReviewDialog open onOpenChange={vi.fn()} weekStart="2026-11-15" entries={entries} existingListId={"list-0" as Id<"groceryLists">} />);
+    render(<GroceryReviewDialog open onOpenChange={vi.fn()} weekStart="2026-11-15" entries={[]} existingListId={"list-0" as Id<"groceryLists">} />);
 
     expect(screen.getByRole("link", { name: "grocery list for this week" })).toHaveAttribute("href", "/app/grocery-lists/list-0");
-    await user.click(screen.getByRole("button", { name: "Replace grocery list" }));
-    expect(mocks.mutation).toHaveBeenCalledWith(expect.objectContaining({ startDate: "2026-11-15", replaceExisting: true }));
-    expect(mocks.push).toHaveBeenCalledWith("/app/grocery-lists/list-1");
+    expect(screen.getByText(/keeps items you added and amounts you changed/)).toBeInTheDocument();
+    mocks.mutation.mockRejectedValueOnce(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Update grocery list" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't update the grocery list");
+    mocks.mutation.mockResolvedValueOnce({ listId: "list-0", created: false });
+    await user.click(screen.getByRole("button", { name: "Update grocery list" }));
+    expect(mocks.mutation).toHaveBeenCalledWith(expect.objectContaining({ startDate: "2026-11-15" }));
+    expect(mocks.push).toHaveBeenCalledWith("/app/grocery-lists/list-0");
   });
 });
