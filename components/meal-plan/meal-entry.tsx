@@ -93,7 +93,7 @@ export function MealEntry({ entry }: { entry: MealPlanEntry }) {
             className={cn(actionButton, entry.isLeftovers && "bg-primary-soft text-primary")}
             aria-pressed={entry.isLeftovers}
             aria-label={`Leftovers: ${title}`}
-            title={entry.isLeftovers ? "Leftovers: not added to grocery lists" : "Mark as leftovers"}
+            title={entry.isLeftovers ? "Leftovers: the earlier meal is scaled up to cover it" : "Mark as leftovers"}
             disabled={isSaving}
             onClick={() => void run(() => setLeftovers({ entryId: entry._id, isLeftovers: !entry.isLeftovers }))}
           >

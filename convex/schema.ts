@@ -278,6 +278,7 @@ export default defineSchema({
     sourceRecipeTitle: v.optional(v.string()),
     sourceRecipeIds: v.optional(v.array(v.id("recipes"))),
     mealPlanStartDate: v.optional(v.string()),
+    mealPlanSyncedAt: v.optional(v.number()),
     status: groceryListStatus,
     completedAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -303,6 +304,12 @@ export default defineSchema({
     notes: v.optional(v.string()),
     isChecked: v.boolean(),
     sortOrder: v.number(),
+    // On a meal plan's list, items derived from the plan carry the grocery's
+    // match key and the amount the plan last wrote. An item without `planKey`
+    // was added by hand and an update from the plan leaves it alone.
+    planKey: v.optional(v.string()),
+    planQuantityText: v.optional(v.string()),
+    planUnit: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -318,6 +325,8 @@ export default defineSchema({
     servingsMultiplier: v.number(),
     quantityAdded: v.optional(v.number()),
     quantityTextAdded: v.optional(v.string()),
+    // Written by an update from the meal plan, which replaces only these rows.
+    fromPlan: v.optional(v.boolean()),
     createdAt: v.number(),
   })
     .index("by_grocery_list_item", ["groceryListItemId"])

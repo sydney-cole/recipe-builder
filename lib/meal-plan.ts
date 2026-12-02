@@ -10,11 +10,7 @@ export const MEAL_SLOTS = [
   { id: "dinner", label: "Dinner" },
 ] as const;
 
-export const QUICK_PICKS = ["Leftovers", "Eating out"];
-
-export function isQuickPick(title: string) {
-  return QUICK_PICKS.some((pick) => pick.toLowerCase() === title.trim().toLowerCase());
-}
+export { isQuickPick, QUICK_PICKS } from "@/convex/lib/mealPlanGrocery";
 
 export type MealSlot = (typeof MEAL_SLOTS)[number]["id"];
 

@@ -15,7 +15,7 @@ vi.mock("@/components/grocery/grocery-list-editor", () => ({
     listId,
     needsInitialSave,
   }: {
-    initialItems: Array<{ name: string; quantity: string; category: string; source?: string }>;
+    initialItems: Array<{ name: string; quantity: string; category: string; source?: string; planAmount?: string }>;
     initialName: string;
     listId: string;
     needsInitialSave?: boolean;
@@ -28,6 +28,7 @@ vi.mock("@/components/grocery/grocery-list-editor", () => ({
       <span>{initialItems[0]?.category}</span>
       <span>{initialItems[0]?.source}</span>
       <span>{needsInitialSave ? "First save" : "Existing list"}</span>
+      {initialItems.map((item) => item.planAmount && <span key={item.name}>Plan {item.name} {item.planAmount}</span>)}
     </div>
   ),
 }));
@@ -68,5 +69,21 @@ describe("SavedGroceryList", () => {
     expect(screen.getByText("Apple pie")).toBeInTheDocument();
     expect(screen.getByText("First save")).toBeInTheDocument();
     expect(screen.queryByText("Wrong recipe")).not.toBeInTheDocument();
+  });
+
+  it("shows the meal plan's amount only for plan items whose amount was edited", () => {
+    mocks.queryResult = {
+      list: { _id: "list-1", name: "Meal plan", mealPlanStartDate: "2026-11-15" },
+      items: [
+        { _id: "item-1", name: "beans", quantityText: "3", unit: "cans", isChecked: false, planKey: "beans", planQuantityText: "4", planUnit: "cup" },
+        { _id: "item-2", name: "onion", quantityText: "2", isChecked: false, planKey: "onion", planQuantityText: "2" },
+        { _id: "item-3", name: "rice", quantityText: "1", isChecked: false },
+      ],
+      itemSources: [],
+    };
+    render(<SavedGroceryList listId="list-1" />);
+    expect(screen.getByText("Plan beans 4 cup")).toBeInTheDocument();
+    expect(screen.queryByText(/Plan onion/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Plan rice/)).not.toBeInTheDocument();
   });
 });
