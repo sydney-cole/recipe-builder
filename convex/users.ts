@@ -221,17 +221,7 @@ const DELETION_STAGES: { stage: DeletionStage; run: (ctx: MutationCtx, userId: I
   },
   {
     stage: "userInboxes",
-    run: async (ctx, userId) => {
-      const inboxes = await ctx.db
-        .query("userInboxes")
-        .withIndex("by_user", (q) => q.eq("userId", userId))
-        .take(DELETION_BATCH_SIZE);
-      for (const inbox of inboxes) {
-        await ctx.scheduler.runAfter(0, internal.email.deleteRemoteInbox, { inboxId: inbox.inboxId });
-        await ctx.db.delete(inbox._id);
-      }
-      return inboxes.length < DELETION_BATCH_SIZE;
-    },
+    run: deleteRowsOf((ctx, userId) => ctx.db.query("userInboxes").withIndex("by_user", (q) => q.eq("userId", userId))),
   },
   {
     stage: "inboundEmails",

@@ -72,8 +72,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_user", ["userId"])
-    .index("by_inbox", ["inboxId"]),
+    .index("by_user", ["userId"]),
 
   // A user-visible summary of each email delivered to a recipe inbox. Full
   // message bodies remain isolated inside the AgentMail component; this table

@@ -1,13 +1,16 @@
 import { Blob as NodeBlob } from "node:buffer";
 import agentTest from "@convex-dev/agent/test";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { queueRecipeSource } from "./recipeIngestion";
 import {
+  emailedCode,
+  fromBrowser,
   initAuthTest,
   signedInUser,
   signUp,
+  TEST_PASSWORD,
   type AuthTest,
 } from "./testing.helpers";
 
@@ -115,28 +118,15 @@ async function createList(
   });
 }
 
-async function giveInbox(t: AuthTest, userId: Id<"users">, inboxId: string) {
-  await t.run(async (ctx) => {
-    const now = Date.now();
-    await ctx.db.insert("userInboxes", {
-      userId,
-      inboxId,
-      email: `${inboxId}@agentmail.to`,
-      createdAt: now,
-      updatedAt: now,
-    });
-  });
-}
-
 /**
- * Sends a link the user already imported to an inbox, so the email is
- * recorded without starting a workflow. Returns the users it was attributed to.
+ * Forwards a link the user already imported, so the forward is recorded
+ * without starting a workflow. Returns the users the forward was attributed to.
  */
-async function forwardKnownLink(t: AuthTest, inboxId: string, from: string, eventId: string) {
+async function forwardKnownLink(t: AuthTest, from: string, eventId: string) {
   await t.mutation(internal.email.onMessageReceived, {
     eventId,
     thread: {},
-    message: { inbox_id: inboxId, from, text: "https://example.com/known-recipe" },
+    message: { inbox_id: "inbox-1", from, text: "https://example.com/known-recipe" },
   });
   return await t.run(async (ctx) =>
     (await ctx.db.query("inboundRecipeEmails").collect())
@@ -163,6 +153,16 @@ async function importKnownLink(t: AuthTest, userId: Id<"users">) {
 }
 
 describe("email functions", () => {
+  const configuredInbox = process.env.AGENTMAIL_INBOX_ID;
+
+  beforeEach(() => {
+    process.env.AGENTMAIL_INBOX_ID = "inbox-1";
+  });
+
+  afterEach(() => {
+    if (configuredInbox === undefined) delete process.env.AGENTMAIL_INBOX_ID;
+    else process.env.AGENTMAIL_INBOX_ID = configuredInbox;
+  });
 
   it("requires authentication and deduplicates normalized URL submissions", async () => {
     const t = initTest();
@@ -306,7 +306,6 @@ describe("email functions", () => {
   it("does not retry a URL by email after extraction found no recipe in Discover", async () => {
     const t = initTest();
     const userId = await createSignedInUser(t, "FailedDiscoverUrl");
-    await giveInbox(t, userId, "inbox-1");
     const importId = await t.run(async (ctx) => {
       const now = Date.now();
       return await ctx.db.insert("recipeImports", {
@@ -405,53 +404,94 @@ describe("email functions", () => {
     ).rejects.toThrow(/Unauthenticated/);
   });
 
-  it("ignores mail to an inbox no account owns, whatever its From header says", async () => {
+  it("forwarded mail from an unconfirmed address is not attributed", async () => {
     const t = initTest();
-    const { userId } = await signedInUser(t, "owner@example.com");
-    await importKnownLink(t, userId);
+    await signUp(t, "unconfirmed@example.com");
 
-    expect(await forwardKnownLink(t, "inbox-nobody-owns", "owner@example.com", "spoofed-event")).toEqual([]);
+    expect(await t.mutation(internal.email.onMessageReceived, {
+      eventId: "unconfirmed-forward-event",
+      thread: {},
+      message: {
+        inbox_id: "inbox-1",
+        from: "Unconfirmed <unconfirmed@example.com>",
+        text: "https://example.com/some-recipe",
+      },
+    })).toEqual({ queued: 0 });
     expect(await t.run(async (ctx) => ctx.db.query("inboundRecipeEmails").collect())).toEqual([]);
   });
 
-  it("attributes mail by the private inbox it arrives at, not the sender", async () => {
+  it("forwarded mail from a confirmed address is attributed", async () => {
     const t = initTest();
-    const { userId, as } = await signedInUser(t, "owner@example.com");
-    const { userId: otherId } = await signedInUser(t, "other@example.com");
-    await giveInbox(t, userId, "owner-inbox");
-    await giveInbox(t, otherId, "other-inbox");
-    await importKnownLink(t, userId);
-    await importKnownLink(t, otherId);
+    const { userId, as } = await signedInUser(t, "Confirmed@Example.com");
+    // An existing import of the link keeps the forward from starting a
+    // workflow, so the test only observes the attribution.
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      await ctx.db.insert("recipeImports", {
+        requestedBy: userId,
+        sourceUrl: "https://example.com/confirmed-recipe",
+        normalizedUrl: "https://example.com/confirmed-recipe",
+        sourceKind: "email",
+        workflowId: "existing-workflow",
+        status: "queued",
+        attemptCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
 
-    expect(await forwardKnownLink(t, "owner-inbox", "Friend <friend@example.com>", "friend-event")).toEqual([userId]);
-    expect(await forwardKnownLink(t, "other-inbox", "owner@example.com", "spoof-event")).toEqual([otherId]);
+    await t.mutation(internal.email.onMessageReceived, {
+      eventId: "confirmed-forward-event",
+      thread: {},
+      message: {
+        inbox_id: "inbox-1",
+        from: "Confirmed <confirmed@example.com>",
+        text: "https://example.com/confirmed-recipe",
+      },
+    });
+
+    const inbound = await t.run(async (ctx) => ctx.db.query("inboundRecipeEmails").collect());
+    expect(inbound).toHaveLength(1);
+    expect(inbound[0].userId).toBe(userId);
     expect(await as.query(api.email.recentInboundEmails)).toHaveLength(1);
   });
 
-  it("ignores mail to the inbox of an account being deleted", async () => {
+  it("after an email change, attributes forwards from the new address only", async () => {
     const t = initTest();
-    const { userId } = await signedInUser(t, "leaving@example.com");
-    await giveInbox(t, userId, "leaving-inbox");
-    await t.run(async (ctx) => ctx.db.patch(userId, { deletionRequestedAt: Date.now() }));
+    const { userId, as } = await signedInUser(t, "before@example.com");
+    await importKnownLink(t, userId);
 
-    expect(await forwardKnownLink(t, "leaving-inbox", "leaving@example.com", "late-event")).toEqual([]);
+    const started = await fromBrowser(as).mutation(api.auth.startChangeEmail, {
+      newEmail: "after@example.com",
+      currentPassword: TEST_PASSWORD,
+    });
+    if (!started.success) throw new Error(JSON.stringify(started.userError));
+    expect(
+      await fromBrowser(as).mutation(api.auth.completeChangeEmail, {
+        emailCode: await emailedCode(t, "after@example.com"),
+        browserSecret: started.browserSecret,
+      }),
+    ).toEqual({ success: true });
+
+    expect((await t.run(async (ctx) => ctx.db.get(userId)))?.email).toBe("after@example.com");
+    expect(await forwardKnownLink(t, "before@example.com", "old-address-event")).toEqual([]);
+    expect(await forwardKnownLink(t, "after@example.com", "new-address-event")).toEqual([userId]);
   });
 
-  it("shows a user their own inbox address and sets one up only once", async () => {
+  it("attributes to the one verified owner when several users rows share an email", async () => {
     const t = initTest();
-    const { userId, as } = await signedInUser(t, "owner@example.com");
-    expect(await as.query(api.email.currentInbox)).toBeNull();
+    const { userId } = await signedInUser(t, "shared@example.com");
+    // For example a v1 row of the same person, who signed up again on 2.0.
+    await t.run(async (ctx) =>
+      ctx.db.insert("users", {
+        email: "shared@example.com",
+        emailVerificationTime: Date.now(),
+        createdAt: Date.now(),
+      }),
+    );
+    await importKnownLink(t, userId);
 
-    await as.mutation(api.email.ensureInbox, {});
-    const scheduled = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    expect(scheduled.map((job) => job.name)).toEqual(["email:createUserInbox"]);
-
-    await t.mutation(internal.email.saveUserInbox, { userId, inboxId: "first", email: "first@agentmail.to" });
-    await t.mutation(internal.email.saveUserInbox, { userId, inboxId: "second", email: "second@agentmail.to" });
-    expect(await as.query(api.email.currentInbox)).toEqual({ email: "first@agentmail.to" });
-
-    await as.mutation(api.email.ensureInbox, {});
-    expect(await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(1);
+    expect(await forwardKnownLink(t, "shared@example.com", "shared-event")).toEqual([userId]);
   });
 
   it("reimports an emailed URL when its previous recipe was deleted", async () => {
@@ -572,6 +612,7 @@ describe("email functions", () => {
   });
 
   it("bounds webhook event identifiers before deduplication", async () => {
+    process.env.AGENTMAIL_INBOX_ID = "bounded-inbox";
     const t = initTest();
     const userId = await createUser(t, "BoundedWebhook");
     const longEventId = `event-${"x".repeat(600)}`;
