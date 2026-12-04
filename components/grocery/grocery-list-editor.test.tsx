@@ -48,7 +48,7 @@ describe("GroceryListEditor", () => {
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "Weekend trip",
-        items: [expect.objectContaining({ name: "Milk", itemId: undefined })],
+        items: [{ name: "Milk", quantityText: "1", unit: null, category: "Other", isChecked: false }],
       }),
     );
     expect(mocks.replace).toHaveBeenCalledWith("/app/grocery-lists/list-123");
@@ -81,16 +81,53 @@ describe("GroceryListEditor", () => {
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({
         listId: "list-123",
-        items: [
-          expect.objectContaining({
-            itemId: "item-123",
-            name: "Milk",
-            quantityText: "3",
-          }),
-        ],
+        items: [{ itemId: "item-123", quantityText: "3" }],
       }),
     );
     expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it("sends only the items and fields changed here, and new items whole", async () => {
+    const user = userEvent.setup();
+    mocks.save.mockResolvedValueOnce("list-1");
+    const item = (id: string, name: string) => ({ id, name, quantity: "2", unit: "cup", category: "Pantry", checked: false });
+    const { rerender } = render(
+      <GroceryListEditor
+        listId="list-1"
+        initialItems={[item("item-1", "beans"), item("item-2", "rice"), item("item-3", "oats")]}
+      />,
+    );
+
+    await user.clear(screen.getByLabelText("Unit for rice"));
+    await user.type(screen.getByLabelText("Unit for rice"), "bag");
+    const oats = screen.getByLabelText("Quantity for oats");
+    await user.clear(oats);
+    await user.type(oats, "2");
+    await user.type(screen.getByPlaceholderText("Add an ingredient"), "Milk");
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+
+    rerender(
+      <GroceryListEditor
+        listId="list-1"
+        initialItems={[
+          { ...item("item-1", "beans"), checked: true },
+          { ...item("item-2", "rice"), quantity: "4" },
+          item("item-3", "oats"),
+        ]}
+      />,
+    );
+    expect(screen.getByLabelText("Quantity for rice")).toHaveValue("4");
+
+    await user.click(screen.getByRole("button", { name: "Update list" }));
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        removedItemIds: [],
+        items: [
+          { itemId: "item-2", unit: "bag" },
+          { name: "Milk", quantityText: "1", unit: null, category: "Other", isChecked: false },
+        ],
+      }),
+    );
   });
 
   it("saves a check-off immediately and sends only explicit removals", async () => {
@@ -122,10 +159,7 @@ describe("GroceryListEditor", () => {
     expect(mocks.save).toHaveBeenLastCalledWith(
       expect.objectContaining({
         removedItemIds: ["item-2"],
-        items: [
-          expect.objectContaining({ itemId: "item-1", isChecked: true }),
-          expect.objectContaining({ itemId: "item-3", name: "Butter" }),
-        ],
+        items: [],
       }),
     );
     expect(onSaved).toHaveBeenCalledOnce();

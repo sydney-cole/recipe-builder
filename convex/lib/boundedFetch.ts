@@ -1,4 +1,9 @@
-export async function readBodyWithLimit(response: Response, maxBytes: number) {
+type ReadableResponse = {
+  headers: { get(name: string): string | null };
+  body: { cancel(): Promise<void>; getReader(): ReadableStreamDefaultReader<Uint8Array> } | null;
+};
+
+export async function readBodyWithLimit(response: ReadableResponse, maxBytes: number) {
   const announcedSize = Number(response.headers.get("content-length"));
   if (Number.isFinite(announcedSize) && announcedSize > maxBytes) {
     await response.body?.cancel().catch(() => undefined);

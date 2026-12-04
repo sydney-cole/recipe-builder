@@ -46,6 +46,8 @@ export default defineSchema({
         v.literal("recipeImports"),
         v.literal("mealPlanEntries"),
         v.literal("groceryLists"),
+        v.literal("agentThreads"),
+        v.literal("searchRequests"),
       ),
     ),
     // Kept temporarily so existing profiles written by the retired settings
@@ -70,7 +72,8 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_inbox", ["inboxId"]),
 
   // A user-visible summary of each email delivered to a recipe inbox. Full
   // message bodies remain isolated inside the AgentMail component; this table
@@ -328,6 +331,11 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_user_and_date", ["userId", "date"]),
+
+  // One row per uncached recipe search, kept only for the rate-limit window.
+  searchRequests: defineTable({
+    userId: v.id("users"),
+  }).index("by_user", ["userId"]),
 
   recipeSearchCache: defineTable({
     normalizedQuery: v.string(),

@@ -10,6 +10,8 @@ import {
   type RecipePageRating,
   type RecipeSearchResult,
 } from "./lib/recipeSearch";
+import { requireUser } from "./lib/auth";
+import { recordSearchRequest } from "./lib/rateLimits";
 
 const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const SEARCH_TIMEOUT_MS = 15_000;
@@ -47,6 +49,15 @@ export const cached = internalQuery({
       return null;
     }
     return entry.results.slice(0, MAX_SEARCH_RESULTS);
+  },
+});
+
+export const recordSearch = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    await recordSearchRequest(ctx, await requireUser(ctx));
+    return null;
   },
 });
 
@@ -132,6 +143,7 @@ export const search = action({
 
     const apiKey = process.env.TAVILY_API_KEY?.trim();
     if (!apiKey) throw new ConvexError({ code: "search_not_configured" });
+    await ctx.runMutation(internal.recipeSearch.recordSearch, {});
 
     const candidates = await searchTavily(apiKey, normalizedQuery);
     let pages: RecipePageRating[] = [];

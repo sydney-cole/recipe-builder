@@ -1,7 +1,8 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { cancel as cancelWorkflow, type WorkflowId } from "@convex-dev/workflow";
 import { components, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { requireUser } from "./lib/auth";
 
@@ -127,7 +128,172 @@ export const deleteAccount = mutation({
   },
 });
 
-type DeletionStage = "auth" | "savedRecipes" | "userInboxes" | "inboundEmails" | "recipeImports" | "mealPlanEntries" | "groceryLists";
+type DeletionStage = NonNullable<Doc<"users">["deletionStage"]>;
+
+const DELETION_BATCH_SIZE = 50;
+
+const RUNNING_IMPORT_STATUSES = new Set<Doc<"recipeImports">["status"]>([
+  "queued",
+  "scraping",
+  "scraped",
+  "processing",
+  "parsed",
+]);
+
+/** Deletes one batch of rows; resolves to true once none are left. */
+function deleteRowsOf<TableName extends TableNames>(
+  select: (ctx: MutationCtx, userId: Id<"users">) => { take(n: number): Promise<{ _id: Id<TableName> }[]> },
+) {
+  return async (ctx: MutationCtx, userId: Id<"users">) => {
+    const rows = await select(ctx, userId).take(DELETION_BATCH_SIZE);
+    await Promise.all(rows.map((row) => ctx.db.delete(row._id)));
+    return rows.length < DELETION_BATCH_SIZE;
+  };
+}
+
+async function revokeAuth(ctx: MutationCtx, userId: Id<"users">) {
+  // Revoking the sessions signs the user out everywhere, and deleting the
+  // verified emails frees the address. The password component has no
+  // delete function; its hash is unreachable once the emails are gone.
+  const sessions = await ctx.runQuery(components.auth.public.listSessions, { userId });
+  await ctx.runMutation(components.auth.public.revokeSessions, {
+    sessionIds: sessions.map((session) => session.sessionId),
+  });
+  await ctx.runMutation(components.authEmail.verifiedEmails.deleteUser, { userId });
+  return true;
+}
+
+async function deleteRecipeImage(ctx: MutationCtx, recipe: Doc<"recipes">) {
+  const storageId = recipe.imageStorageId;
+  if (storageId === undefined) return;
+  // `fillFromImport` can leave one file on two of the user's recipes; the
+  // file goes with the last of them.
+  const holders = await ctx.db
+    .query("recipes")
+    .withIndex("by_image_storage_id_and_deleted_at", (q) => q.eq("imageStorageId", storageId))
+    .take(2);
+  if (holders.some((holder) => holder._id !== recipe._id)) return;
+  if ((await ctx.db.system.get(storageId)) !== null) await ctx.storage.delete(storageId);
+}
+
+async function cancelIngestion(ctx: MutationCtx, recipeImport: Doc<"recipeImports">) {
+  if (recipeImport.workflowId === undefined || !RUNNING_IMPORT_STATUSES.has(recipeImport.status)) return;
+  try {
+    await cancelWorkflow(ctx, components.workflow, recipeImport.workflowId as WorkflowId);
+  } catch {
+    // The workflow can finish before its import's status catches up, and
+    // canceling a finished workflow throws. Its steps fail once the import is gone.
+  }
+}
+
+/**
+ * Deletes the user's imports with everything made from them: the recipe (a
+ * manual recipe has a synthetic import too), its ingredients and stored
+ * image, and the scrape artifact. A run deletes at most a batch of imports
+ * and a batch of ingredients; a recipe with more ingredients is finished by
+ * the next run.
+ */
+async function deleteRecipeImports(ctx: MutationCtx, userId: Id<"users">) {
+  const imports = await ctx.db
+    .query("recipeImports")
+    .withIndex("by_requester", (q) => q.eq("requestedBy", userId))
+    .take(DELETION_BATCH_SIZE);
+  let ingredientBudget = DELETION_BATCH_SIZE;
+  for (const recipeImport of imports) {
+    const recipe = recipeImport.recipeId === undefined ? null : await ctx.db.get(recipeImport.recipeId);
+    if (recipe !== null) {
+      const ingredients = await ctx.db
+        .query("recipeIngredients")
+        .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", recipe._id))
+        .take(ingredientBudget);
+      await Promise.all(ingredients.map((ingredient) => ctx.db.delete(ingredient._id)));
+      ingredientBudget -= ingredients.length;
+      if (ingredientBudget === 0) return false;
+      await deleteRecipeImage(ctx, recipe);
+      await ctx.db.delete(recipe._id);
+    }
+    const artifacts = await ctx.db
+      .query("recipeScrapeArtifacts")
+      .withIndex("by_import", (q) => q.eq("importId", recipeImport._id))
+      .take(DELETION_BATCH_SIZE);
+    await Promise.all(artifacts.map((artifact) => ctx.db.delete(artifact._id)));
+    await cancelIngestion(ctx, recipeImport);
+    await ctx.db.delete(recipeImport._id);
+  }
+  return imports.length < DELETION_BATCH_SIZE;
+}
+
+async function deleteGroceryLists(ctx: MutationCtx, userId: Id<"users">) {
+  const list = await ctx.db.query("groceryLists").withIndex("by_user", (q) => q.eq("userId", userId)).first();
+  if (list === null) return true;
+  const item = await ctx.db.query("groceryListItems").withIndex("by_list", (q) => q.eq("listId", list._id)).first();
+  if (item === null) {
+    await ctx.db.delete(list._id);
+    return false;
+  }
+  const sources = await ctx.db
+    .query("groceryListItemSources")
+    .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", item._id))
+    .take(DELETION_BATCH_SIZE);
+  await Promise.all(sources.map((source) => ctx.db.delete(source._id)));
+  if (sources.length < DELETION_BATCH_SIZE) await ctx.db.delete(item._id);
+  return false;
+}
+
+async function deleteAgentThreads(ctx: MutationCtx, userId: Id<"users">) {
+  // The component deletes the threads and their messages in its own
+  // scheduled batches.
+  await ctx.runMutation(components.agent.users.deleteAllForUserIdAsync, { userId });
+  return true;
+}
+
+/**
+ * The deletion stages in order. A stage resolves to true when it is done;
+ * otherwise it runs again. Users part-way through a deletion have a stage
+ * stored, so stages can be added but not renamed or removed.
+ */
+const DELETION_STAGES: { stage: DeletionStage; run: (ctx: MutationCtx, userId: Id<"users">) => Promise<boolean> }[] = [
+  { stage: "auth", run: revokeAuth },
+  {
+    stage: "savedRecipes",
+    run: deleteRowsOf((ctx, userId) => ctx.db.query("savedRecipes").withIndex("by_user", (q) => q.eq("userId", userId))),
+  },
+  {
+    stage: "userInboxes",
+    run: async (ctx, userId) => {
+      const inboxes = await ctx.db
+        .query("userInboxes")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(DELETION_BATCH_SIZE);
+      for (const inbox of inboxes) {
+        await ctx.scheduler.runAfter(0, internal.email.deleteRemoteInbox, { inboxId: inbox.inboxId });
+        await ctx.db.delete(inbox._id);
+      }
+      return inboxes.length < DELETION_BATCH_SIZE;
+    },
+  },
+  {
+    stage: "inboundEmails",
+    run: deleteRowsOf((ctx, userId) =>
+      ctx.db.query("inboundRecipeEmails").withIndex("by_user", (q) => q.eq("userId", userId)),
+    ),
+  },
+  { stage: "recipeImports", run: deleteRecipeImports },
+  {
+    stage: "mealPlanEntries",
+    run: deleteRowsOf((ctx, userId) =>
+      ctx.db.query("mealPlanEntries").withIndex("by_user_and_date", (q) => q.eq("userId", userId)),
+    ),
+  },
+  { stage: "groceryLists", run: deleteGroceryLists },
+  // The stages below were added later. They come last so that users already
+  // past the earlier stages when they were added still reach them.
+  { stage: "agentThreads", run: deleteAgentThreads },
+  {
+    stage: "searchRequests",
+    run: deleteRowsOf((ctx, userId) => ctx.db.query("searchRequests").withIndex("by_user", (q) => q.eq("userId", userId))),
+  },
+];
 
 export const continueAccountDeletion = internalMutation({
   args: { userId: v.id("users") },
@@ -135,74 +301,15 @@ export const continueAccountDeletion = internalMutation({
   handler: async (ctx, { userId }) => {
     const user = await ctx.db.get(userId);
     if (user === null || user.deletionStage === undefined) return null;
-    const schedule = async () => {
-      await ctx.scheduler.runAfter(0, internal.users.continueAccountDeletion, { userId });
-    };
-    const advance = async (stage: DeletionStage) => {
-      await ctx.db.patch(userId, { deletionStage: stage, updatedAt: Date.now() });
-      await schedule();
-    };
-
-    if (user.deletionStage === "auth") {
-      // Revoking the sessions signs the user out everywhere, and deleting the
-      // verified emails frees the address. The password component has no
-      // delete function; its hash is unreachable once the emails are gone.
-      const sessions = await ctx.runQuery(components.auth.public.listSessions, { userId });
-      await ctx.runMutation(components.auth.public.revokeSessions, {
-        sessionIds: sessions.map((session) => session.sessionId),
-      });
-      await ctx.runMutation(components.authEmail.verifiedEmails.deleteUser, { userId });
-      await advance("savedRecipes");
-      return null;
-    }
-
-    if (user.deletionStage === "savedRecipes") {
-      const documents = await ctx.db.query("savedRecipes").withIndex("by_user", (q) => q.eq("userId", userId)).take(50);
-      await Promise.all(documents.map((document) => ctx.db.delete(document._id)));
-      if (documents.length === 0) await advance("userInboxes"); else await schedule();
-      return null;
-    }
-    if (user.deletionStage === "userInboxes") {
-      const documents = await ctx.db.query("userInboxes").withIndex("by_user", (q) => q.eq("userId", userId)).take(50);
-      await Promise.all(documents.map((document) => ctx.db.delete(document._id)));
-      if (documents.length === 0) await advance("inboundEmails"); else await schedule();
-      return null;
-    }
-    if (user.deletionStage === "inboundEmails") {
-      const documents = await ctx.db.query("inboundRecipeEmails").withIndex("by_user", (q) => q.eq("userId", userId)).take(50);
-      await Promise.all(documents.map((document) => ctx.db.delete(document._id)));
-      if (documents.length === 0) await advance("recipeImports"); else await schedule();
-      return null;
-    }
-
-    if (user.deletionStage === "recipeImports") {
-      const imports = await ctx.db.query("recipeImports").withIndex("by_requester", (q) => q.eq("requestedBy", userId)).take(50);
-      await Promise.all(imports.map((item) => ctx.db.patch(item._id, { requestedBy: undefined })));
-      if (imports.length === 0) await advance("mealPlanEntries"); else await schedule();
-      return null;
-    }
-    if (user.deletionStage === "mealPlanEntries") {
-      const documents = await ctx.db.query("mealPlanEntries").withIndex("by_user_and_date", (q) => q.eq("userId", userId)).take(50);
-      await Promise.all(documents.map((document) => ctx.db.delete(document._id)));
-      if (documents.length === 0) await advance("groceryLists"); else await schedule();
-      return null;
-    }
-
-    const list = await ctx.db.query("groceryLists").withIndex("by_user", (q) => q.eq("userId", userId)).first();
-    if (list === null) {
+    const index = DELETION_STAGES.findIndex(({ stage }) => stage === user.deletionStage);
+    const done = await DELETION_STAGES[index].run(ctx, userId);
+    const next = DELETION_STAGES[index + 1];
+    if (done && next === undefined) {
       await ctx.db.delete(userId);
       return null;
     }
-    const item = await ctx.db.query("groceryListItems").withIndex("by_list", (q) => q.eq("listId", list._id)).first();
-    if (item === null) {
-      await ctx.db.delete(list._id);
-      await schedule();
-      return null;
-    }
-    const sources = await ctx.db.query("groceryListItemSources").withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", item._id)).take(50);
-    await Promise.all(sources.map((source) => ctx.db.delete(source._id)));
-    if (sources.length < 50) await ctx.db.delete(item._id);
-    await schedule();
+    if (done) await ctx.db.patch(userId, { deletionStage: next.stage, updatedAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.users.continueAccountDeletion, { userId });
     return null;
   },
 });

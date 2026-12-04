@@ -32,15 +32,17 @@ import { groceryListStatus } from "./schema";
 
 const nullableString = v.union(v.string(), v.null());
 const nullableNumber = v.union(v.number(), v.null());
+// For an existing item (itemId set), an omitted field is left as stored and
+// null clears it, so a save never overwrites what this client did not change.
 const saveItem = v.object({
   itemId: v.optional(v.id("groceryListItems")),
-  name: v.string(),
+  name: v.optional(v.string()),
   quantityText: v.optional(nullableString),
   unit: v.optional(nullableString),
   category: v.optional(nullableString),
   notes: v.optional(nullableString),
-  isChecked: v.boolean(),
-  sortOrder: v.number(),
+  isChecked: v.optional(v.boolean()),
+  sortOrder: v.optional(v.number()),
 });
 const groceryListValidator = v.object({
   _id: v.id("groceryLists"),
@@ -552,38 +554,58 @@ export const save = mutation({
     const existingById = new Map(existingItems.map((item) => [item._id, item]));
     const retainedIds = new Set<Id<"groceryListItems">>();
     const now = Date.now();
+    let nextSortOrder =
+      existingItems.reduce((maximum, item) => Math.max(maximum, item.sortOrder), 0) + 1;
 
     for (const item of args.items) {
-      const itemName = validItemName(item.name);
-      const sortOrder = validatedSortOrder(item.sortOrder);
-      const patch = {
-        name: itemName,
-        normalizedName: itemName,
-        quantity: undefined,
-        ...optionalTextFields(item),
-        isChecked: item.isChecked,
-        sortOrder,
-        updatedAt: now,
-      };
-
       if (item.itemId !== undefined) {
         const existingItem = existingById.get(item.itemId);
         if (existingItem === undefined) {
           throw new Error("Grocery item does not belong to this list");
         }
         retainedIds.add(item.itemId);
-        await ctx.db.patch(item.itemId, {
-          ...patch,
-          ingredientId:
-            existingItem.normalizedName === patch.normalizedName
-              ? existingItem.ingredientId
-              : undefined,
-        });
+        const patch: Partial<Doc<"groceryListItems">> = {};
+        if (item.name !== undefined) {
+          const itemName = validItemName(item.name);
+          patch.name = itemName;
+          patch.normalizedName = itemName;
+          if (existingItem.normalizedName !== itemName) patch.ingredientId = undefined;
+        }
+        if (item.quantityText !== undefined) {
+          patch.quantityText = optionalTextField("quantityText", item.quantityText);
+          // The numeric amount takes precedence over the text when amounts are
+          // merged, so it must not outlive a hand-edited quantity.
+          patch.quantity = undefined;
+        }
+        for (const field of ["unit", "category", "notes"] as const) {
+          if (item[field] !== undefined) {
+            patch[field] = optionalTextField(field, item[field]);
+          }
+        }
+        if (item.isChecked !== undefined) patch.isChecked = item.isChecked;
+        if (item.sortOrder !== undefined) {
+          patch.sortOrder = validatedSortOrder(item.sortOrder);
+        }
+        if (Object.keys(patch).length > 0) {
+          await ctx.db.patch(item.itemId, { ...patch, updatedAt: now });
+        }
       } else {
+        if (item.name === undefined) {
+          throw new Error("New grocery items need a name");
+        }
+        const itemName = validItemName(item.name);
+        const sortOrder =
+          item.sortOrder === undefined ? nextSortOrder : validatedSortOrder(item.sortOrder);
+        nextSortOrder = Math.max(nextSortOrder, sortOrder + 1);
         await ctx.db.insert("groceryListItems", {
           listId,
-          ...patch,
+          name: itemName,
+          normalizedName: itemName,
+          ...optionalTextFields(item),
+          isChecked: item.isChecked ?? false,
+          sortOrder,
           createdAt: now,
+          updatedAt: now,
         });
       }
     }

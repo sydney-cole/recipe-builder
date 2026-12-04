@@ -14,6 +14,7 @@ import { importStatus } from "./schema";
 import { normalizeRecipeUrl } from "./lib/urls";
 import { requireUser } from "./lib/auth";
 import { MAX_IMPORT_ATTEMPTS } from "./lib/importAttempts";
+import { assertImportAllowed } from "./lib/rateLimits";
 
 export const recipeIngestionWorkflow = new WorkflowManager(
   components.workflow,
@@ -147,6 +148,7 @@ export async function queueRecipeSource(
     return { importId: existing._id, queued: false };
   }
 
+  await assertImportAllowed(ctx, args.userId);
   const now = Date.now();
   const importId = await ctx.db.insert("recipeImports", {
     requestedBy: args.userId,

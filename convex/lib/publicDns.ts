@@ -1,7 +1,7 @@
 "use node";
 
 import { lookup } from "node:dns/promises";
-import { BlockList } from "node:net";
+import { BlockList, type LookupFunction } from "node:net";
 
 const privateAddresses = new BlockList();
 for (const [network, prefix] of [
@@ -51,3 +51,23 @@ export async function assertPublicResolution(hostname: string) {
     throw new Error("Host does not resolve to a public address");
   }
 }
+
+// Used as the socket's DNS lookup so the address that is connected to is the
+// one that was checked. Checking a name and then letting the connection
+// resolve it again would allow a rebinding DNS server to answer differently.
+export const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { all: true, family: options.family ?? 0 })
+    .then((addresses) => {
+      if (
+        addresses.length === 0 ||
+        addresses.some(({ address, family }) => !isPublicAddress(address, family))
+      ) {
+        callback(new Error("Host does not resolve to a public address"), "", 0);
+      } else if (options.all) {
+        callback(null, addresses);
+      } else {
+        callback(null, addresses[0].address, addresses[0].family);
+      }
+    })
+    .catch((error: NodeJS.ErrnoException) => callback(error, "", 0));
+};

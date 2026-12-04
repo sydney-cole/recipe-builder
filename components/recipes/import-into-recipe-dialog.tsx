@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { recipeImportFailureMessage } from "@/lib/recipe-import-errors";
+import { importQueueErrorMessage, recipeImportFailureMessage } from "@/lib/recipe-import-errors";
 
 /**
  * "Import from link" on a recipe the user owns: runs the usual import, shows
@@ -58,8 +58,8 @@ export function ImportIntoRecipeDialog({
     try {
       const queued = await importIntoRecipe({ recipeId, sourceUrl: url.trim() });
       setImportId(queued);
-    } catch {
-      setError("We couldn’t import that link. Check that it starts with https:// and try again.");
+    } catch (error) {
+      setError(importQueueErrorMessage(error, "We couldn’t import that link. Check that it starts with https:// and try again."));
     } finally {
       setBusy(false);
     }

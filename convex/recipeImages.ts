@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { readBodyWithLimit } from "./lib/boundedFetch";
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES } from "./lib/images";
-import { assertPublicResolution } from "./lib/publicDns";
+import { fetchFromPublicHost } from "./lib/publicFetch";
 import { isPublicUrlHostname } from "./lib/urls";
 
 const MAX_REDIRECTS = 3;
@@ -31,20 +31,12 @@ async function storeImageFromUrl(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    let currentUrl = safeImageUrl(url.slice(0, 2_000));
-    let response: Response | undefined;
-    for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-      await assertPublicResolution(currentUrl.hostname);
-      response = await fetch(currentUrl, {
-        redirect: "manual",
-        signal: controller.signal,
-      });
-      if (![301, 302, 303, 307, 308].includes(response.status)) break;
-      const location = response.headers.get("location");
-      if (!location || redirect === MAX_REDIRECTS) return null;
-      currentUrl = safeImageUrl(new URL(location, currentUrl).toString());
-    }
-    if (!response?.ok) return null;
+    const { response } = await fetchFromPublicHost(safeImageUrl(url.slice(0, 2_000)), {
+      validateUrl: safeImageUrl,
+      maxRedirects: MAX_REDIRECTS,
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
 
     const contentType = response.headers
       .get("content-type")

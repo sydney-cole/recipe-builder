@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { announceRecipeImport } from "@/lib/recipe-import-events";
+import { importQueueErrorMessage } from "@/lib/recipe-import-errors";
 
 export function RecipeLinkImport() {
   const queueUrl = useMutation(api.email.queueUrl);
@@ -30,8 +31,8 @@ export function RecipeLinkImport() {
       setImportId(queuedImportId);
       setDialogOpen(true);
       setUrl("");
-    } catch {
-      setError("We couldn’t queue that link. Check the URL and try again.");
+    } catch (error) {
+      setError(importQueueErrorMessage(error, "We couldn’t queue that link. Check the URL and try again."));
     } finally {
       setIsQueueing(false);
     }

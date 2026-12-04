@@ -5,8 +5,8 @@ The application uses Next.js, TypeScript, Tailwind CSS, and shadcn-style UI
 components with Convex for authentication, realtime data, durable recipe
 ingestion, and grocery-list workflows. The app scrapes pasted or emailed
 recipe links directly, a language model (Anthropic, OpenAI, or OpenRouter)
-structures recipe cards, and AgentMail receives recipes forwarded to a shared
-inbox.
+structures recipe cards, and AgentMail receives recipes forwarded to each
+user's private inbox address.
 
 The frontend is hosted on Vercel at
 [perfectplate.vercel.app](https://perfectplate.vercel.app/); Convex remains the
@@ -94,7 +94,7 @@ The frontend currently includes the following responsive, navigable flows:
 - **Application shell:** responsive desktop sidebar and five-item mobile bottom
   navigation. Recipe Inbox lives with the primary destinations; Log out and
   Settings are grouped at the bottom of the desktop sidebar.
-- **Dashboard:** quick access to Discover, the shared Recipe Inbox, grocery
+- **Dashboard:** quick access to Discover, the Recipe Inbox, grocery
   lists, recent recipes, and a current recipe that can be viewed, changed, or
   cleared.
 - **Recipe Book:** Convex-backed, searchable and sortable recipe gallery with
@@ -109,7 +109,7 @@ The frontend currently includes the following responsive, navigable flows:
   offered only to the account that imported or created the recipe; anyone else
   can remove it from their own book.
 - **Recipe importing:** authenticated users can search the web for recipes or
-  paste recipe links on Discover, or forward recipe emails to one configured AgentMail inbox. The Recipe Inbox
+  paste recipe links on Discover, or forward recipe emails to their private AgentMail address. The Recipe Inbox
   shows received and processing states, successful recipe previews, and clear
   failures. One plausible recipe URL is selected per email, inbound events and
   notifications are deduplicated, and the same URL validation and failure rules
@@ -279,37 +279,29 @@ verifies inbound webhook signatures, and routes recipe links into the
 `recipeImports` table.
 
 Open the [AgentMail console](https://console.agentmail.to) and select the
-AgentMail account used by PerfectPlate. Create an API key, then select the
-shared PerfectPlate inbox. Copy its inbox ID, which is usually the inbox email
-address (`perfectplate@agentmail.to`). The inbox and API key must belong to the
-same AgentMail account.
-
-Store both values directly on the Convex development deployment. Omit each
-value from the command so the CLI prompts for it without placing the secret in
-your shell history:
+AgentMail account used by PerfectPlate and create an API key. Store it directly
+on the Convex development deployment. Omit the value from the command so the
+CLI prompts for it without placing the secret in your shell history:
 
 ```sh
 npx convex env set AGENTMAIL_API_KEY
-npx convex env set AGENTMAIL_INBOX_ID
 ```
 
 If you need to target a particular deployment explicitly, append its deployment
-name to both commands:
+name:
 
 ```sh
 npx convex env set AGENTMAIL_API_KEY --deployment <deployment-name>
-npx convex env set AGENTMAIL_INBOX_ID --deployment <deployment-name>
 ```
 
-PerfectPlate uses this single configured inbox only to receive forwarded
-recipes; account email goes through Resend, so sign-up does not depend on
-AgentMail. It never creates AgentMail inboxes automatically.
-Users should forward recipes from the email address they use to sign in so the
-inbound webhook can privately associate each message with the correct account.
-Forwards are attributed only to accounts whose email address is confirmed. The
-match still relies on the message's From address, which AgentMail does not
-authenticate for the application.
-After changing either value, run
+The first time a user opens the Recipe Inbox, PerfectPlate creates a private
+AgentMail inbox for them with an unguessable address (`recipes-…@agentmail.to`).
+Mail is attributed to an account by the inbox it arrives at, never by its From
+header, so recipes can be forwarded from any email account. Deleting an account
+deletes its AgentMail inbox. Account email goes through Resend, so sign-up does
+not depend on AgentMail. `AGENTMAIL_INBOX_ID` is no longer used and can be
+removed from existing deployments.
+After changing the key, run
 `npx convex dev --once` so the development backend is refreshed before testing
 email delivery.
 

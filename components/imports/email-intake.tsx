@@ -1,8 +1,8 @@
 "use client";
 
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { BookOpen, Check, Clipboard, Inbox, LoaderCircle, Mail, MailCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,10 +14,17 @@ import { LiveRegion } from "@/components/feedback/live-region";
 
 export function EmailIntake() {
   const inbox = useQuery(api.email.currentInbox);
+  const ensureInbox = useMutation(api.email.ensureInbox);
   const recentEmails = useQuery(api.email.recentInboundEmails);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [previewRecipeId, setPreviewRecipeId] = useState<Id<"recipes"> | null>(null);
+  const [setupFailed, setSetupFailed] = useState(false);
+
+  useEffect(() => {
+    if (inbox !== null) return;
+    ensureInbox().catch(() => setSetupFailed(true));
+  }, [inbox, ensureInbox]);
 
   async function copyAddress() {
     if (!inbox) return;
@@ -48,15 +55,19 @@ export function EmailIntake() {
           <span className="mb-5 grid size-12 place-items-center rounded-xl bg-primary-soft text-primary"><Mail size={24} /></span>
           <p className="eyebrow">Your recipe inbox</p>
           <h2 className="font-display text-3xl font-semibold">Forward a recipe. We’ll organize the useful parts.</h2>
-          <p className="mt-3 max-w-2xl leading-7 text-muted-foreground">Forward an email containing a recipe link to the address below. Use the email address associated with your PerfectPlate account so the import appears in your history.</p>
+          <p className="mt-3 max-w-2xl leading-7 text-muted-foreground">Forward an email containing a recipe link to your private address below, from any email account. Keep it to yourself: anything sent to it lands in your Recipe Inbox.</p>
 
           {inbox === undefined ? (
             <div className="mt-6" role="status" aria-live="polite"><span className="sr-only">Loading recipe inbox address…</span><Skeleton className="h-16" /></div>
-          ) : inbox === null ? (
+          ) : inbox === null && setupFailed ? (
             <Alert variant="destructive" className="mt-6">
               <AlertTitle>Inbox unavailable</AlertTitle>
-              <AlertDescription>The shared PerfectPlate inbox is not configured on this deployment.</AlertDescription>
+              <AlertDescription>We couldn’t set up your private recipe address. Reload the page to try again.</AlertDescription>
             </Alert>
+          ) : inbox === null ? (
+            <p className="mt-6 flex items-center gap-2 rounded-xl border border-border bg-white p-4 text-sm font-bold text-muted-foreground" role="status">
+              <LoaderCircle className="animate-spin" size={18} /> Setting up your private recipe address…
+            </p>
           ) : (
             <div className="mt-6 flex flex-col gap-2 rounded-xl border border-border bg-white p-3 sm:flex-row sm:items-center">
               <code className="min-w-0 flex-1 break-all px-2 text-sm font-bold">{inbox.email}</code>

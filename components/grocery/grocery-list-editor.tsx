@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation } from "convex/react";
+import type { FunctionArgs } from "convex/server";
 import { Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,16 +16,17 @@ import { groceryCategoryOrder } from "@/convex/lib/groceryCategory";
 import type { GroceryItem } from "@/lib/data/types";
 import { UnsavedChangesBar, UnsavedNotice, useIsPhone } from "./unsaved-changes-bar";
 
-function sameItem(first: GroceryItem, second: GroceryItem) {
-  return (
-    first.name === second.name &&
-    first.quantity === second.quantity &&
-    first.unit === second.unit &&
-    first.category === second.category &&
-    first.checked === second.checked &&
-    first.source === second.source &&
-    first.planAmount === second.planAmount
-  );
+type SaveItem = FunctionArgs<typeof api.groceryLists.save>["items"][number];
+
+const EDITABLE_FIELDS = ["name", "quantity", "unit", "category"] as const;
+
+function savedChanges(item: GroceryItem, saved: GroceryItem) {
+  const changes: SaveItem = {};
+  if (item.name !== saved.name) changes.name = item.name;
+  if (item.quantity !== saved.quantity) changes.quantityText = item.quantity || null;
+  if (item.unit !== saved.unit) changes.unit = item.unit || null;
+  if (item.category !== saved.category) changes.category = item.category || null;
+  return Object.keys(changes).length > 0 ? changes : null;
 }
 
 export function GroceryListEditor({
@@ -78,13 +80,16 @@ export function GroceryListEditor({
           const previous = previousById.get(item.id);
           const next = nextById.get(item.id);
           if (!previous || !next) return item;
-          // A row not edited here takes the server's version whole (for
-          // example new amounts from "Update from plan"); an edited row keeps
-          // its local edits and takes only the check mark.
-          if (sameItem(item, previous)) return next;
-          return previous.checked !== next.checked
-            ? { ...item, checked: next.checked }
-            : item;
+          // Fields not edited here take the server's value (for example new
+          // amounts from "Update from plan"); fields edited here keep the
+          // local edit, so the next save sends only those.
+          const merged = { ...next };
+          for (const field of EDITABLE_FIELDS) {
+            if (item[field] !== previous[field]) merged[field] = item[field];
+          }
+          merged.checked =
+            previous.checked !== next.checked ? next.checked : item.checked;
+          return merged;
         }),
       ...initialItems.filter((item) => !previousById.has(item.id)),
     ]);
@@ -193,6 +198,23 @@ export function GroceryListEditor({
 
   async function persistList() {
     setSaveState("saving");
+    const savedById = new Map(serverItems.map((item) => [item.id, item]));
+    const changedItems = items.flatMap<SaveItem>((item) => {
+      const saved = persistedItemIds.has(item.id) ? savedById.get(item.id) : undefined;
+      if (saved === undefined) {
+        return [{
+          name: item.name,
+          quantityText: item.quantity || null,
+          unit: item.unit || null,
+          category: item.category || null,
+          isChecked: item.checked,
+        }];
+      }
+      const changes = savedChanges(item, saved);
+      return changes === null
+        ? []
+        : [{ itemId: item.id as Id<"groceryListItems">, ...changes }];
+    });
     try {
       const savedListId = await saveList({
         listId: listId as Id<"groceryLists"> | undefined,
@@ -201,18 +223,7 @@ export function GroceryListEditor({
         removedItemIds: [...persistedItemIds].filter(
           (id) => !items.some((item) => item.id === id),
         ) as Id<"groceryListItems">[],
-        items: items.map((item, index) => ({
-          itemId: persistedItemIds.has(item.id)
-            ? (item.id as Id<"groceryListItems">)
-            : undefined,
-          name: item.name,
-          quantityText: item.quantity || null,
-          unit: item.unit || null,
-          category: item.category || null,
-          notes: null,
-          isChecked: item.checked,
-          sortOrder: index + 1,
-        })),
+        items: changedItems,
       });
       setDirty(false);
       setSaveState("saved");
