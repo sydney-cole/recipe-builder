@@ -1379,6 +1379,7 @@ describe("editable grocery lists", () => {
 
     await asOwner.mutation(api.groceryLists.removeList, { listId });
     expect(await asOwner.query(api.groceryLists.get, { listId })).toBeNull();
+    expect(await asOwner.query(api.groceryLists.get, { listId: "not-a-list-id" })).toBeNull();
   });
 });
 

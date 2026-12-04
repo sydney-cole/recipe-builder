@@ -109,7 +109,7 @@ export function GroceryReviewDialog({ open, onOpenChange, weekStart, entries, ex
                 ) : (
                   <div className="flex items-center gap-2">
                     <button type="button" className={stepButton} aria-label={`Fewer servings of ${title}, ${when(entry)}`} disabled={isCreating || servings <= 1} onClick={() => void changeServings(entry, servings - 1)}><Minus size={15} /></button>
-                    <span className="min-w-20 text-center text-sm font-bold">{servings} {servings === 1 ? "serving" : "servings"}</span>
+                    <span className="min-w-20 text-center text-sm font-bold" aria-live="polite">{servings} {servings === 1 ? "serving" : "servings"}</span>
                     <button type="button" className={stepButton} aria-label={`More servings of ${title}, ${when(entry)}`} disabled={isCreating || servings >= MAX_SERVINGS} onClick={() => void changeServings(entry, servings + 1)}><Plus size={15} /></button>
                   </div>
                 )}

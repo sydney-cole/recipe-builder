@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { LiveRegion } from "@/components/feedback/live-region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -46,15 +47,16 @@ function SettingsContent({ user }: { user: Doc<"users"> }) {
   const { signOut } = useAuthActions();
   const router = useRouter();
   const [name, setName] = useState(user.name ?? "");
-  const [profileState, setProfileState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [profileState, setProfileState] = useState<"idle" | "saving" | "saved" | "empty" | "error">("idle");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleteState, setDeleteState] = useState<"idle" | "deleting" | "error">("idle");
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();
     const normalizedName = name.trim();
     if (!normalizedName) {
-      setProfileState("error");
+      setProfileState("empty");
       return;
     }
     setProfileState("saving");
@@ -102,8 +104,10 @@ function SettingsContent({ user }: { user: Doc<"users"> }) {
             <p id="account-email-help" className="mt-2 text-xs text-muted-foreground">Your sign-in email can’t be changed here.</p>
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={profileState === "saving"}>{profileState === "saving" ? "Saving…" : "Save profile"}</Button>
-              {profileState === "saved" && <p className="text-sm font-bold text-primary" role="status">Profile saved.</p>}
-              {profileState === "error" && <p className="text-sm font-bold text-red-700" role="alert">Enter a name and try again.</p>}
+              <LiveRegion className="text-sm font-bold text-primary">{profileState === "saved" && "Profile saved."}</LiveRegion>
+              <LiveRegion role="alert" className="text-sm font-bold text-red-700">
+                {profileState === "empty" ? "Enter a name and try again." : profileState === "error" ? "Couldn’t save your profile. Try again." : null}
+              </LiveRegion>
             </div>
           </form>
         </CardContent>
@@ -115,7 +119,7 @@ function SettingsContent({ user }: { user: Doc<"users"> }) {
             <Trash2 className="shrink-0 text-red-700" />
             <div><h2 className="section-heading">Delete account</h2><p className="section-copy">Permanently delete your account and all of your PerfectPlate data.</p></div>
           </div>
-          <Dialog onOpenChange={(open) => { if (!open && deleteState !== "deleting") { setDeleteConfirmation(""); setDeleteState("idle"); } }}>
+          <Dialog open={deleteOpen} onOpenChange={(open) => { if (deleteState === "deleting") return; setDeleteOpen(open); if (!open) { setDeleteConfirmation(""); setDeleteState("idle"); } }}>
             <DialogTrigger asChild><Button className="mt-5" variant="destructive">Delete account</Button></DialogTrigger>
             <DialogContent>
               <DialogTitle>Delete your account?</DialogTitle>

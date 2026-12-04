@@ -67,7 +67,7 @@ export function MealEntry({ entry }: { entry: MealPlanEntry }) {
           {recipe && !entry.isLeftovers && servings !== undefined && (
             <div className="mt-2 flex items-center gap-2">
               <button type="button" className={stepButton} aria-label={`Fewer servings of ${title}`} disabled={isSaving || servings <= 1} onClick={() => void run(() => setServings({ entryId: entry._id, servings: servings - 1 }))}><Minus size={13} /></button>
-              <span className="text-xs text-muted-foreground">{servings} {servings === 1 ? "serving" : "servings"}</span>
+              <span className="text-xs text-muted-foreground" aria-live="polite">{servings} {servings === 1 ? "serving" : "servings"}</span>
               <button type="button" className={stepButton} aria-label={`More servings of ${title}`} disabled={isSaving || servings >= MAX_SERVINGS} onClick={() => void run(() => setServings({ entryId: entry._id, servings: servings + 1 }))}><Plus size={13} /></button>
             </div>
           )}
@@ -105,7 +105,15 @@ export function MealEntry({ entry }: { entry: MealPlanEntry }) {
           className={actionButton}
           aria-label={`Remove ${title}`}
           disabled={isSaving}
-          onClick={() => void run(() => remove({ entryId: entry._id }))}
+          onClick={(event) => {
+            // The entry unmounts once it is removed, so send focus to the
+            // slot's Add button instead of letting it fall to the page.
+            const addButton = event.currentTarget.closest("[data-meal-slot]")?.querySelector<HTMLButtonElement>("[data-add-meal]");
+            void run(async () => {
+              await remove({ entryId: entry._id });
+              addButton?.focus();
+            });
+          }}
         >
           <X size={16} />
         </button>

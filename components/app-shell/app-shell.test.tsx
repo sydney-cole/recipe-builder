@@ -62,7 +62,7 @@ describe("AppShell", () => {
     const user = userEvent.setup();
     render(<AppShell><p>Kitchen content</p></AppShell>);
 
-    expect(within(screen.getByRole("complementary", { name: "Main navigation" })).getByRole("link", { name: "Meal Plan Beta" })).toHaveAttribute("href", "/app/meal-plan");
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Meal Plan Beta" })).toHaveAttribute("href", "/app/meal-plan");
     expect(within(screen.getByRole("navigation", { name: "Mobile navigation" })).queryByRole("link", { name: /Meal Plan/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "More navigation" }));
     expect(within(screen.getByRole("navigation", { name: "More navigation options" })).getByRole("link", { name: "Meal Plan Beta" })).toHaveAttribute("href", "/app/meal-plan");

@@ -378,7 +378,7 @@ export const itemProgress = query({
 });
 
 export const get = query({
-  args: { listId: v.id("groceryLists") },
+  args: { listId: v.string() },
   returns: v.union(
     v.null(),
     v.object({
@@ -390,8 +390,10 @@ export const get = query({
       })),
     }),
   ),
-  handler: async (ctx, { listId }) => {
+  handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
+    const listId = ctx.db.normalizeId("groceryLists", args.listId);
+    if (listId === null) return null;
     const list = await ctx.db.get(listId);
     if (list === null || list.userId !== userId) return null;
     const items = await ctx.db

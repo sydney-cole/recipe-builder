@@ -54,6 +54,7 @@ export function CurrentRecipePanel() {
               variant="ghost"
               size="sm"
               disabled={isClearing}
+              aria-label={isClearing ? "Clearing current recipe" : "Clear current recipe"}
               onClick={() => void clear()}
             >
               <X size={16} />{isClearing ? "Clearing…" : "Clear"}

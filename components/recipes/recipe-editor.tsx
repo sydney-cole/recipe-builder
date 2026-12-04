@@ -66,7 +66,7 @@ function IngredientEditor({ ingredient, onError }: { ingredient: Doc<"recipeIngr
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-center gap-2 border-b border-border py-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_auto_auto]">
-      <Input className="col-span-4 sm:col-span-1" value={name} maxLength={300} onChange={(event) => setName(event.target.value)} aria-label="Ingredient name" />
+      <Input className="col-span-4 sm:col-span-1" value={name} maxLength={300} onChange={(event) => setName(event.target.value)} aria-label={`Name for ${ingredient.name}`} />
       <Input value={quantity} maxLength={100} onChange={(event) => setQuantity(event.target.value)} aria-label={`Quantity for ${ingredient.name}`} placeholder="qty" />
       <Input value={unit} maxLength={100} onChange={(event) => setUnit(event.target.value)} aria-label={`Unit for ${ingredient.name}`} placeholder="unit" />
       <Button size="icon" variant="secondary" disabled={isSaving} onClick={() => void save()} aria-label={`Save ${ingredient.name}`}><Save size={16} /></Button>
@@ -128,6 +128,18 @@ export function RecipeEditor({
     const categories = withDraftTags(tags, tagDraft);
     if (!title || instructionRows.length === 0) return onError("A recipe needs a title and at least one instruction.");
     if (categories.length > MAX_TAGS) return onError(`A recipe can have at most ${MAX_TAGS} tags.`);
+    const numberFields = [
+      { label: "Servings", input: servingsRef.current },
+      { label: "Prep minutes", input: prepTimeRef.current },
+      { label: "Cook minutes", input: cookTimeRef.current },
+    ];
+    const invalid = numberFields.find(({ input }) =>
+      input !== null && (input.validity.badInput || (input.value.trim() !== "" && !(Number(input.value) >= 0))),
+    );
+    if (invalid) {
+      invalid.input?.focus();
+      return onError(`${invalid.label} must be a number, or left blank.`);
+    }
     setIsSaving(true);
     onError("");
     try {
@@ -203,7 +215,7 @@ export function RecipeEditor({
         <div className="stack gap-6">
           <Card>
             <div className="[&>.food-art]:min-h-[220px]">
-              <FoodArt variant={recipeArt(recipe.title)} label={recipe.imageUrl ? undefined : "No photo yet"} imageUrl={recipe.imageUrl} />
+              <FoodArt variant={recipeArt(recipe.title)} label={recipe.imageUrl ? undefined : "No photo yet"} imageUrl={recipe.imageUrl} alt={`Photo of ${recipe.title}`} />
             </div>
             {!recipe.imageUrl && (
               <CardContent>
@@ -221,9 +233,9 @@ export function RecipeEditor({
               <label className="grid gap-2 text-sm font-bold">Title<Input ref={titleRef} defaultValue={recipe.title} maxLength={300} autoFocus /></label>
               <label className="grid gap-2 text-sm font-bold">Description<textarea ref={descriptionRef} className="input min-h-24 resize-y" maxLength={2000} defaultValue={recipe.description ?? ""} /></label>
               <div className="grid grid-cols-3 gap-3">
-                <label className="grid gap-2 text-sm font-bold">Servings<Input ref={servingsRef} inputMode="decimal" defaultValue={recipe.servings} /></label>
-                <label className="grid gap-2 text-sm font-bold">Prep min<Input ref={prepTimeRef} inputMode="numeric" defaultValue={recipe.prepTimeMinutes} /></label>
-                <label className="grid gap-2 text-sm font-bold">Cook min<Input ref={cookTimeRef} inputMode="numeric" defaultValue={recipe.cookTimeMinutes} /></label>
+                <label className="grid gap-2 text-sm font-bold">Servings<Input ref={servingsRef} type="number" min="0" step="any" defaultValue={recipe.servings} /></label>
+                <label className="grid gap-2 text-sm font-bold">Prep min<Input ref={prepTimeRef} type="number" min="0" defaultValue={recipe.prepTimeMinutes} /></label>
+                <label className="grid gap-2 text-sm font-bold">Cook min<Input ref={cookTimeRef} type="number" min="0" defaultValue={recipe.cookTimeMinutes} /></label>
               </div>
               <div className="grid gap-2 text-sm font-bold">
                 <label htmlFor="recipe-tag-input">Tags</label>

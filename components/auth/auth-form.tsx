@@ -8,7 +8,7 @@ import {
 import { ArrowRight, CheckCircle2, LockKeyhole, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,17 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   // The address a confirmation link was sent to, once sign-up succeeds.
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousSentTo = useRef(sentTo);
+
+  // The form and the "check your email" message replace each other, taking
+  // the focused control with them; move focus to the heading that announces
+  // the new state.
+  useEffect(() => {
+    if (previousSentTo.current === sentTo) return;
+    previousSentTo.current = sentTo;
+    headingRef.current?.focus();
+  }, [sentTo]);
   const isSignUp = mode === "sign-up";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -82,7 +93,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         <div className="w-full max-w-md">
           <div className="mb-10 lg:hidden"><Brand /></div>
           <p className="eyebrow">Welcome {isSignUp ? "to PerfectPlate" : "back"}</p>
-          <h1 className="font-display text-4xl font-semibold">
+          <h1 ref={headingRef} tabIndex={-1} className="font-display text-4xl font-semibold">
             {sentTo !== null ? "Check your email" : isSignUp ? "Create your account" : "Sign in to your kitchen"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">

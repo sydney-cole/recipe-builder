@@ -14,6 +14,7 @@ import {
 } from "./lib/urls";
 import { queueRecipeSource } from "./recipeIngestion";
 import { requireUser } from "./lib/auth";
+import { canRetryImport } from "./lib/importAttempts";
 
 const inboundEmailStatus = v.union(
   v.literal("received"),
@@ -160,6 +161,7 @@ export const importResult = query({
       description: v.optional(v.string()),
       sourceUrl: v.string(),
       errorMessage: v.optional(v.string()),
+      canRetry: v.boolean(),
     }),
   ),
   handler: async (ctx, { importId }) => {
@@ -177,6 +179,7 @@ export const importResult = query({
       description: recipe?.description,
       sourceUrl: recipeImport.sourceUrl,
       errorMessage: recipeImport.errorMessage,
+      canRetry: canRetryImport(recipeImport),
     };
   },
 });

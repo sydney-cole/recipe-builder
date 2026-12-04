@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
+import { LiveRegion } from "@/components/feedback/live-region";
 import { AddRecipeToListButton } from "@/components/grocery/add-recipe-to-list-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,9 +38,10 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [isSavingToBook, setIsSavingToBook] = useState(false);
 
   if (data === undefined) return <div className="page-container" role="status" aria-live="polite"><span className="sr-only">Loading recipe…</span><Skeleton className="h-10 w-48" /><Skeleton className="mt-6 h-96" /></div>;
-  if (data === null) return <div className="page-container"><EmptyState icon={Pencil} title="Recipe not found" description="It may have been removed or belong to another account." action={<Button asChild><Link href="/app/recipe-book">Back to Recipe Book</Link></Button>} /></div>;
+  if (data === null) return <div className="page-container"><EmptyState icon={Pencil} headingLevel={1} title="Recipe not found" description="It may have been removed or belong to another account." action={<Button asChild><Link href="/app/recipe-book">Back to Recipe Book</Link></Button>} /></div>;
 
   const { recipe, ingredients, importReview, canEdit, saved } = data;
   const recipeDocId = recipe._id as Id<"recipes">;
@@ -70,11 +72,14 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
 
   async function saveToBook() {
     setError("");
+    setIsSavingToBook(true);
     try {
       await addToBook({ recipeId: recipeDocId });
       setMessage("Recipe added to your Recipe Book.");
     } catch {
       setError("We couldn’t add this recipe to your book.");
+    } finally {
+      setIsSavingToBook(false);
     }
   }
 
@@ -95,7 +100,8 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
       {importReview?.status === "needs_review" && (
         <Card className="mb-6 border-amber-300 bg-amber-50"><CardContent><p className="font-extrabold text-amber-950">This generated recipe card needs your review</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900">{importReview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul><Button className="mt-4" size="sm" onClick={() => void finishReview()}><Check size={16} />Mark review complete</Button></CardContent></Card>
       )}
-      {(error || message) && <p className={`mb-4 rounded-lg p-3 text-sm font-semibold ${error ? "bg-red-50 text-red-700" : "bg-primary-soft text-primary"}`} role={error ? "alert" : "status"}>{error || message}</p>}
+      <LiveRegion className="mb-4 rounded-lg bg-primary-soft p-3 text-sm font-semibold text-primary">{!error && message}</LiveRegion>
+      <LiveRegion role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</LiveRegion>
 
       {canEdit && isEmpty && !editing && (
         <Card className="mb-6 border-primary bg-primary-soft">
@@ -121,7 +127,7 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
       ) : (
         <>
           <div className="recipe-detail-hero">
-            <FoodArt variant={recipeArt(recipe.title)} label={tags[0] ?? "Recipe"} imageUrl={recipe.imageUrl} />
+            <FoodArt variant={recipeArt(recipe.title)} label={tags[0] ?? "Recipe"} imageUrl={recipe.imageUrl} alt={recipe.title} />
             <div className="p-6 sm:p-8">
               <div className="cluster">{tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}</div>
               <h1 className="mt-4 font-display text-4xl font-semibold leading-tight sm:text-5xl">{recipe.title}</h1>
@@ -132,7 +138,7 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
                 {saved !== null && <Badge className="bg-primary-soft text-primary"><BookCheck size={14} />In Recipe Book</Badge>}
               </div>
               <div className="mt-7 flex flex-wrap items-center gap-3">
-                {saved === null && <Button onClick={() => void saveToBook()}><BookPlus size={17} />Add to Recipe Book</Button>}
+                {saved === null && <Button disabled={isSavingToBook} onClick={() => void saveToBook()}><BookPlus size={17} />{isSavingToBook ? "Adding…" : "Add to Recipe Book"}</Button>}
                 <CurrentRecipeButton recipeId={recipe._id} size="default" variant={saved === null ? "secondary" : "default"} />
                 <AddRecipeToListButton recipeId={recipe._id} variant="secondary" servings={servings ?? recipe.servings} baseServings={recipe.servings} />
               </div>

@@ -23,8 +23,8 @@ export default async function GroceryListPage({
         </Link>
       </Button>
       <PageHeader
-        eyebrow="Grocery list"
-        title="Recipe ingredients"
+        eyebrow="Grocery"
+        title="Grocery list"
         description="Edit names and quantities, check items off, or remove anything you no longer need."
         actions={<GroceryListActions listId={listId} />}
       />

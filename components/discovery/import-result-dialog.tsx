@@ -1,8 +1,7 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { BookPlus, LoaderCircle, RotateCcw } from "lucide-react";
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { recipeImportFailureMessage } from "@/lib/recipe-import-errors";
+import { useRetryImport } from "@/components/recipes/use-retry-import";
 
 export function ImportResultDialog({
   importId,
@@ -22,18 +22,7 @@ export function ImportResultDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
-  const retryImport = useMutation(api.recipeIngestion.retryImport);
-  const [retryFailed, setRetryFailed] = useState(false);
-
-  async function retry() {
-    if (importId === null) return;
-    setRetryFailed(false);
-    try {
-      await retryImport({ importId });
-    } catch {
-      setRetryFailed(true);
-    }
-  }
+  const { retry, isRetrying, retryFailed } = useRetryImport();
   const importResult = useQuery(
     api.email.importResult,
     importId === null ? "skip" : { importId },
@@ -46,13 +35,19 @@ export function ImportResultDialog({
         <DialogDescription>
           Choose the result to open its recipe page before deciding whether to save it.
         </DialogDescription>
-        {importResult?.status === "failed" ? (
+        {importResult === null ? (
+          <Alert className="mt-5 border-red-300 bg-red-50 text-red-900" role="alert">
+            <AlertTitle>Recipe import not found</AlertTitle>
+            <AlertDescription>It may have been removed. Try importing the link again.</AlertDescription>
+          </Alert>
+        ) : importId !== null && importResult?.status === "failed" ? (
           <Alert className="mt-5 border-red-300 bg-red-50 text-red-900" role="alert">
             <AlertTitle>Recipe import failed</AlertTitle>
             <AlertDescription>{recipeImportFailureMessage(importResult.errorMessage)}</AlertDescription>
-            {retryFailed
-              ? <p className="mt-3 text-sm font-bold">This link can’t be retried again.</p>
-              : <Button className="mt-3" size="sm" variant="secondary" onClick={() => void retry()}><RotateCcw size={16} />Try again</Button>}
+            {importResult.canRetry
+              ? <Button className="mt-3" size="sm" variant="secondary" disabled={isRetrying(importId)} onClick={() => void retry(importId)}><RotateCcw size={16} />{isRetrying(importId) ? "Retrying…" : "Try again"}</Button>
+              : <p className="mt-3 text-sm font-bold">This link can’t be retried again.</p>}
+            {retryFailed(importId) && <p className="mt-2 text-sm font-bold">Couldn’t retry this import. Try again.</p>}
           </Alert>
         ) : importResult?.recipeId ? (
           <Card className="mt-5">

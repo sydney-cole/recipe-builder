@@ -12,6 +12,7 @@ import {
 import type { RecipeScrapePayload } from "./lib/recipeScrape";
 import { normalizeRecipeUrl } from "./lib/urls";
 import { requireUser } from "./lib/auth";
+import { MAX_IMPORT_ATTEMPTS } from "./lib/importAttempts";
 
 export const recipeIngestionWorkflow = new WorkflowManager(
   components.workflow,
@@ -79,7 +80,6 @@ export type StartIngestion = (
   importId: Id<"recipeImports">,
 ) => Promise<string>;
 
-const MAX_IMPORT_ATTEMPTS = 5;
 
 // Extraction already read the page and found no recipe; running the model on
 // the same page again would spend credits for the same answer.

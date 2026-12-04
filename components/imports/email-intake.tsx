@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { RecipePreviewModal } from "@/components/recipes/recipe-preview-modal";
+import { LiveRegion } from "@/components/feedback/live-region";
 
 export function EmailIntake() {
   const inbox = useQuery(api.email.currentInbox);
@@ -79,8 +80,9 @@ export function EmailIntake() {
             </div>
           </div>
 
+          <LiveRegion>
           {activeEmail && (
-            <div className="mt-6 flex flex-col gap-3 rounded-xl border border-primary/25 bg-primary-soft p-4 sm:flex-row sm:items-center" role="status">
+            <div className="mt-6 flex flex-col gap-3 rounded-xl border border-primary/25 bg-primary-soft p-4 sm:flex-row sm:items-center">
               <MailCheck className="shrink-0 text-primary" size={22} />
               <div className="min-w-0 flex-1">
                 <p className="font-extrabold">Email received</p>
@@ -91,6 +93,7 @@ export function EmailIntake() {
               </span>
             </div>
           )}
+          </LiveRegion>
 
           {recentEmails === undefined ? (
             <div className="mt-6 grid gap-3" role="status" aria-live="polite"><span className="sr-only">Loading forwarded emails…</span><Skeleton className="h-20" /><Skeleton className="h-20" /></div>

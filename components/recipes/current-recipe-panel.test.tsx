@@ -42,7 +42,7 @@ describe("CurrentRecipePanel", () => {
       "/app/recipe-book?select=current",
     );
 
-    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(screen.getByRole("button", { name: "Clear current recipe" }));
     expect(mocks.setCurrent).toHaveBeenCalledWith({ recipeId: null });
   });
 

@@ -71,10 +71,10 @@ export function RecipeIngredients({
   onServingsChange?: (servings: number) => void;
 }) {
   const baseServings = Math.max(1, initialServings ?? 1);
-  const [localServings, setLocalServings] = useState(baseServings);
-  const servings = controlledServings ?? localServings;
+  const [chosenServings, setChosenServings] = useState<number | null>(null);
+  const servings = controlledServings ?? chosenServings ?? baseServings;
   function setServings(next: number) {
-    setLocalServings(next);
+    setChosenServings(next);
     onServingsChange?.(next);
   }
   const multiplier = servings / baseServings;

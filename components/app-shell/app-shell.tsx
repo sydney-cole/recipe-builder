@@ -20,12 +20,12 @@ const primary = [
   { href: "/app/imports", label: "Recipe Inbox", icon: Inbox },
 ];
 
-function NavItem({ item, mobile = false }: { item: (typeof primary)[number]; mobile?: boolean }) {
+function NavItem({ item, mobile = false, onNavigate }: { item: (typeof primary)[number]; mobile?: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
   const active = item.exact ? pathname === item.href : pathname.startsWith(item.href);
   const Icon = item.icon;
   return (
-    <Link className={cn("nav-link", active && "active")} href={item.href} aria-current={active ? "page" : undefined} title={mobile ? undefined : item.label}>
+    <Link className={cn("nav-link", active && "active")} href={item.href} aria-current={active ? "page" : undefined} title={mobile ? undefined : item.label} onClick={onNavigate}>
       <Icon size={20} strokeWidth={1.9} />
       <span className="nav-label">{item.label}{item.beta && <Badge className="ml-2 bg-primary-soft text-primary">Beta</Badge>}</span>
     </Link>
@@ -38,6 +38,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const pathname = usePathname();
 
   async function handleSignOut() {
     setSignOutError(false);
@@ -55,9 +56,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      <aside className="app-sidebar" aria-label="Main navigation">
+      <aside className="app-sidebar">
         <Brand />
-        <nav className="nav-list">{primary.map((item) => <NavItem key={item.href} item={item} />)}</nav>
+        <nav className="nav-list" aria-label="Main navigation">{primary.map((item) => <NavItem key={item.href} item={item} />)}</nav>
         <div className="sidebar-bottom nav-list">
           <button
             type="button"
@@ -70,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="nav-label">{isSigningOut ? "Logging out…" : "Log out"}</span>
           </button>
           {signOutError && <p className="px-3 text-xs font-bold text-red-700" role="alert">Couldn&apos;t sign out. Try again.</p>}
-          <Link className="nav-link" href="/app/settings" aria-label="Settings"><Settings size={20} /><span className="nav-label">Settings</span></Link>
+          <Link className={cn("nav-link", pathname === "/app/settings" && "active")} href="/app/settings" aria-label="Settings" aria-current={pathname === "/app/settings" ? "page" : undefined}><Settings size={20} /><span className="nav-label">Settings</span></Link>
         </div>
       </aside>
 
@@ -90,9 +91,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <DialogTitle>More</DialogTitle>
           <DialogDescription>Open your Meal Plan, Recipe Inbox, account settings, or sign out.</DialogDescription>
           <nav className="mt-5 grid gap-2" aria-label="More navigation options">
-            <Link className="nav-link" href="/app/meal-plan" onClick={() => setMobileMenuOpen(false)}><CalendarDays size={20} /><span>Meal Plan<Badge className="ml-2 bg-primary-soft text-primary">Beta</Badge></span></Link>
-            <Link className="nav-link" href="/app/imports" onClick={() => setMobileMenuOpen(false)}><Inbox size={20} /><span>Recipe Inbox</span></Link>
-            <Link className="nav-link" href="/app/settings" onClick={() => setMobileMenuOpen(false)}><Settings size={20} /><span>Settings</span></Link>
+            {primary.slice(4).map((item) => <NavItem key={item.href} item={item} mobile onNavigate={() => setMobileMenuOpen(false)} />)}
+            <Link className="nav-link" href="/app/settings" aria-current={pathname === "/app/settings" ? "page" : undefined} onClick={() => setMobileMenuOpen(false)}><Settings size={20} /><span>Settings</span></Link>
             <button type="button" className="nav-link w-full border-0 bg-transparent text-left" disabled={isSigningOut} onClick={() => void handleSignOut()}><LogOut size={20} /><span>{isSigningOut ? "Logging out…" : "Log out"}</span></button>
             {signOutError && <p className="px-3 text-xs font-bold text-red-700" role="alert">Couldn&apos;t sign out. Try again.</p>}
           </nav>

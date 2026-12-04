@@ -2,7 +2,7 @@
 
 import { useMutation } from "convex/react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { BookCheck, BookPlus, Clock3, Heart, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,29 +67,24 @@ export function RecipeCard({
 
   if (onSelect) {
     return (
-      <Card className="recipe-card transition hover:-translate-y-0.5 hover:border-primary hover:shadow-md">
-        <button
-          type="button"
-          className="recipe-selection-button flex h-full w-full cursor-pointer flex-col text-left disabled:cursor-wait disabled:opacity-60"
-          aria-label={`Choose recipe: ${recipe.title}`}
-          disabled={selectionDisabled}
-          onClick={() => onSelect(recipe.id)}
-        >
-          <FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} />
-          <CardContent className="stack flex-1">
-            <div>
-              <h3>{recipe.title}</h3>
-              <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{recipe.description}</p>
-            </div>
-            <div className="recipe-meta">
-              {recipe.totalMinutes !== undefined && <span><Clock3 size={14} className="inline" /> {recipe.totalMinutes} min</span>}
-              {recipe.servings !== undefined && <span><Users size={14} className="inline" /> {recipe.servings}</span>}
-            </div>
-            <span className="mt-auto inline-flex min-h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-extrabold text-white">
-              {isSelecting ? "Selecting…" : "Choose recipe"}
-            </span>
-          </CardContent>
-        </button>
+      <Card className="recipe-card relative transition hover:-translate-y-0.5 hover:border-primary hover:shadow-md has-[.recipe-selection-button:disabled]:opacity-60">
+        <FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} alt={recipe.title} />
+        <CardContent className="stack flex-1">
+          <div>
+            <h3>{recipe.title}</h3>
+            <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{recipe.description}</p>
+          </div>
+          <RecipeMeta recipe={recipe} />
+          <button
+            type="button"
+            className="recipe-selection-button mt-auto inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg bg-primary px-4 text-sm font-extrabold text-white after:absolute after:inset-0 after:content-[''] disabled:cursor-wait"
+            aria-label={`Choose recipe: ${recipe.title}`}
+            disabled={selectionDisabled}
+            onClick={() => onSelect(recipe.id)}
+          >
+            {isSelecting ? "Selecting…" : "Choose recipe"}
+          </button>
+        </CardContent>
       </Card>
     );
   }
@@ -97,9 +92,9 @@ export function RecipeCard({
   return (
     <Card className="recipe-card">
       {detailsHref ? (
-        <Link href={detailsHref} aria-label={`View ${recipe.title}`}><FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} /></Link>
+        <Link href={detailsHref} tabIndex={-1} aria-hidden><FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} /></Link>
       ) : (
-        <FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} />
+        <FoodArt variant={recipe.art} label={recipe.tags[0]} imageUrl={recipe.imageUrl} alt={recipe.title} />
       )}
       <CardContent className="stack">
         <div>
@@ -119,15 +114,13 @@ export function RecipeCard({
           </div>
           <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{recipe.description}</p>
         </div>
-        <div className="recipe-meta">
-          {recipe.totalMinutes !== undefined && <span><Clock3 size={14} className="inline" /> {recipe.totalMinutes} min</span>}
-          {recipe.servings !== undefined && <span><Users size={14} className="inline" /> {recipe.servings}</span>}
+        <RecipeMeta recipe={recipe}>
           {saved ? (
             <Badge className="bg-primary-soft text-primary"><BookCheck size={13} />In Recipe Book</Badge>
           ) : (
             <Button className="recipe-card-book-action" size="sm" onClick={() => void save()} disabled={isSaving}><BookPlus size={13} />{isSaving ? "Adding…" : "Add to Recipe Book"}</Button>
           )}
-        </div>
+        </RecipeMeta>
         {recipe.matchReason && <p className="rounded-lg bg-primary-soft p-3 text-sm leading-5 text-primary"><strong>Why it fits:</strong> {recipe.matchReason}</p>}
         {recipe.missingIngredients && <p className="text-xs text-muted-foreground">Missing: {recipe.missingIngredients.join(", ")}</p>}
         <div className="cluster">{recipe.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}</div>
@@ -143,5 +136,15 @@ export function RecipeCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function RecipeMeta({ recipe, children }: { recipe: Recipe; children?: ReactNode }) {
+  return (
+    <div className="recipe-meta">
+      {recipe.totalMinutes !== undefined && <span><Clock3 size={14} className="inline" /> {recipe.totalMinutes} min</span>}
+      {recipe.servings !== undefined && <span><Users size={14} className="inline" /> {recipe.servings}<span className="sr-only"> servings</span></span>}
+      {children}
+    </div>
   );
 }

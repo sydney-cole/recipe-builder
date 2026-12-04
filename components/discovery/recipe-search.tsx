@@ -120,10 +120,10 @@ export function RecipeSearch() {
           </Alert>
         )}
         <p className="sr-only" role="status">
-          {results !== null && results.length > 0 ? `${results.length} ${results.length === 1 ? "recipe" : "recipes"} found for ${searchedQuery}` : ""}
+          {results === null ? "" : results.length > 0 ? `${results.length} ${results.length === 1 ? "recipe" : "recipes"} found for ${searchedQuery}` : `No recipes found for ${searchedQuery}`}
         </p>
         {results !== null && results.length === 0 && (
-          <Alert className="mt-5">
+          <Alert className="mt-5" role={undefined}>
             <AlertTitle>No recipes found</AlertTitle>
             <AlertDescription>Try a broader ingredient, cuisine, or dish.</AlertDescription>
           </Alert>

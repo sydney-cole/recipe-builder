@@ -231,8 +231,8 @@ describe("GroceryListEditor", () => {
       const user = userEvent.setup();
       render(<GroceryListEditor listId="list-1" initialItems={[milk]} />);
       await user.type(screen.getByLabelText("Quantity for Milk"), "5");
-      const notice = screen.getByRole("status");
-      expect(notice).toHaveTextContent("You have unsaved changes.");
+      const notice = screen.getByText("You have unsaved changes.");
+      expect(screen.getByRole("status")).toContainElement(notice);
       expect(notice).toHaveClass("grocery-unsaved");
       expect(notice.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     });

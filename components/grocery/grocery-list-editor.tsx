@@ -3,7 +3,8 @@
 import { useMutation } from "convex/react";
 import { Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LiveRegion } from "@/components/feedback/live-region";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -58,6 +59,8 @@ export function GroceryListEditor({
   >(initialSaveState);
   const [requestId] = useState(() => crypto.randomUUID());
   const isPhone = useIsPhone();
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const savedMessageRef = useRef<HTMLParagraphElement>(null);
   const persistedItemIds = useMemo(
     () => new Set(listId === undefined ? [] : serverItems.map((item) => item.id)),
     [listId, serverItems],
@@ -102,6 +105,16 @@ export function GroceryListEditor({
       ),
     [items],
   );
+
+  // A save remounts this editor, which drops focus from the save button; move
+  // it to the confirmation so keyboard users keep their place and hear it.
+  useEffect(() => {
+    if (initialSaveState === "saved") savedMessageRef.current?.focus();
+  }, [initialSaveState]);
+
+  useEffect(() => {
+    if (removed) undoRef.current?.focus();
+  }, [removed]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -261,9 +274,9 @@ export function GroceryListEditor({
               {category}
             </h2>
             <Card>
-              <CardContent className="grocery-items divide-y divide-border">
+              <ul className="card-content grocery-items divide-y divide-border">
                 {categoryItems.map((item) => (
-                  <div className="grocery-row" key={item.id}>
+                  <li className="grocery-row" key={item.id}>
                     <Checkbox
                       checked={item.checked}
                       onCheckedChange={(checked) =>
@@ -277,7 +290,7 @@ export function GroceryListEditor({
                       onChange={(event) =>
                         updateItem(item.id, { name: event.target.value })
                       }
-                      aria-label="Ingredient"
+                      aria-label={`Name for ${item.name || "new item"}`}
                     />
                     <Input
                       className="quantity-input"
@@ -312,9 +325,9 @@ export function GroceryListEditor({
                         {item.planAmount && `Plan now needs ${item.planAmount}`}
                       </p>
                     )}
-                  </div>
+                  </li>
                 ))}
-              </CardContent>
+              </ul>
             </Card>
           </section>
         ))}
@@ -341,24 +354,26 @@ export function GroceryListEditor({
                 {saveLabel}
               </Button>
             )}
-            {saveState === "saved" && (
-              <p className="mt-3 text-sm font-bold text-primary" role="status">
-                List saved.
-              </p>
-            )}
-            {dirty && saveState === "idle" && (
-              <UnsavedNotice className="mt-3" role="status" />
-            )}
-            {checkError && (
-              <p className="mt-3 text-sm font-bold text-red-700" role="alert">
-                Couldn&apos;t save that check mark. Try again.
-              </p>
-            )}
-            {saveState === "error" && (
-              <p className="mt-3 text-sm font-bold text-red-700" role="alert">
-                Couldn&apos;t save this list. Try again.
-              </p>
-            )}
+            <LiveRegion>
+              {saveState === "saved" && (
+                <p ref={savedMessageRef} tabIndex={-1} className="mt-3 text-sm font-bold text-primary">
+                  List saved.
+                </p>
+              )}
+              {dirty && saveState === "idle" && <UnsavedNotice className="mt-3" />}
+            </LiveRegion>
+            <LiveRegion role="alert">
+              {checkError && (
+                <p className="mt-3 text-sm font-bold text-red-700">
+                  Couldn&apos;t save that check mark. Try again.
+                </p>
+              )}
+              {saveState === "error" && (
+                <p className="mt-3 text-sm font-bold text-red-700">
+                  Couldn&apos;t save this list. Try again.
+                </p>
+              )}
+            </LiveRegion>
           </CardContent>
         </Card>
         {removed && (
@@ -366,10 +381,12 @@ export function GroceryListEditor({
             className="rounded-xl border border-border bg-white p-4 text-sm shadow-sm"
             role="status"
           >
-            <p>
+            <p id="grocery-removed-item">
               <strong>{removed.name}</strong> removed.
             </p>
             <Button
+              ref={undoRef}
+              aria-describedby="grocery-removed-item"
               variant="ghost"
               size="sm"
               className="mt-2"

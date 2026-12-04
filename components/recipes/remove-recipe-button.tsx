@@ -30,7 +30,7 @@ export function RemoveRecipeButton({
   owned: boolean;
   onRemoved?: () => void;
   className?: string;
-  /** The visible label; the accessible name always says which recipe. */
+  /** The visible label; when set, or when compact, the accessible name also says which recipe. */
   label?: string;
   compact?: boolean;
 }) {

@@ -24,7 +24,8 @@ export function AddRecipeToListButton({ recipeId, size = "default", variant = "d
   const [open, setOpen] = useState(false);
   const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
   const [selectedListId, setSelectedListId] = useState<Id<"groceryLists"> | null>(null);
-  const [isAdding, setIsAdding] = useState(false);
+  const [adding, setAdding] = useState<"new" | "existing" | null>(null);
+  const isAdding = adding !== null;
   const [error, setError] = useState(false);
   const servingsMultiplier =
     servings !== undefined && baseServings !== undefined && baseServings > 0 && servings !== baseServings
@@ -46,31 +47,31 @@ export function AddRecipeToListButton({ recipeId, size = "default", variant = "d
 
   async function createNewList(forceNew: boolean) {
     setError(false);
-    setIsAdding(true);
+    setAdding("new");
     try {
       const listId = await createFromRecipe({ recipeId: recipeId as Id<"recipes">, forceNew, servingsMultiplier });
-      setIsAdding(false);
+      setAdding(null);
       setConfirmingDuplicate(false);
       setOpen(false);
       router.push(`/app/grocery-lists/${listId}`);
     } catch {
       setError(true);
-      setIsAdding(false);
+      setAdding(null);
     }
   }
 
   async function addToExisting() {
     if (selectedListId === null) return;
     setError(false);
-    setIsAdding(true);
+    setAdding("existing");
     try {
       const listId = await addRecipeToList({ recipeId: recipeId as Id<"recipes">, listId: selectedListId, servingsMultiplier });
-      setIsAdding(false);
+      setAdding(null);
       setOpen(false);
       router.push(`/app/grocery-lists/${listId}`);
     } catch {
       setError(true);
-      setIsAdding(false);
+      setAdding(null);
     }
   }
 
@@ -82,7 +83,7 @@ export function AddRecipeToListButton({ recipeId, size = "default", variant = "d
           {confirmingDuplicate ? (
             <>
               <DialogTitle>Recipe already in a grocery list</DialogTitle>
-              <DialogDescription>You have already added this list to groceries. Want to add it again?</DialogDescription>
+              <DialogDescription>You have already added this recipe to a grocery list. Want to add it again?</DialogDescription>
               <div className="mt-5 rounded-xl bg-primary-soft p-4 text-sm text-primary">
                 {recipeLists.length === 1
                   ? `Existing list: ${recipeLists[0].name}`
@@ -90,7 +91,7 @@ export function AddRecipeToListButton({ recipeId, size = "default", variant = "d
               </div>
               <div className="mt-6 flex justify-end gap-3">
                 <Button variant="secondary" onClick={closeDialog} disabled={isAdding}>No</Button>
-                <Button onClick={() => void createNewList(true)} disabled={isAdding}><Plus size={16} />{isAdding ? "Creating…" : "Yes"}</Button>
+                <Button onClick={() => void createNewList(true)} disabled={isAdding}><Plus size={16} />{adding === "new" ? "Creating…" : "Yes"}</Button>
               </div>
             </>
           ) : (
@@ -105,17 +106,17 @@ export function AddRecipeToListButton({ recipeId, size = "default", variant = "d
                   disabled={isAdding || lists === undefined}
                 >
                   <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary text-white"><Plus size={20} /></span>
-                  <span><strong className="block">New grocery list</strong><small className="mt-1 block text-muted-foreground">Create a fresh list with this recipe’s ingredients.</small></span>
+                  <span><strong className="block">{adding === "new" ? "Creating…" : "New grocery list"}</strong><small className="mt-1 block text-muted-foreground">Create a fresh list with this recipe’s ingredients.</small></span>
                 </button>
-                <div className="rounded-xl border border-border p-4">
-                  <div className="flex items-center gap-3"><ListPlus className="text-primary" size={20} /><strong>Existing grocery list</strong></div>
+                <fieldset className="rounded-xl border border-border p-4">
+                  <legend className="float-left flex w-full items-center gap-3"><ListPlus className="text-primary" size={20} /><strong>Existing grocery list</strong></legend>
                   {lists === undefined ? <p className="mt-3 text-sm text-muted-foreground" role="status">Loading your lists…</p> : activeLists.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">You don’t have an active list yet.</p> : (
-                    <div className="mt-3 grid max-h-48 gap-2 overflow-auto">
+                    <div className="clear-both mt-3 grid max-h-48 gap-2 overflow-auto">
                       {activeLists.map((list) => <label className="flex cursor-pointer items-center gap-3 rounded-lg bg-surface-subtle p-3 text-sm font-bold" key={list._id}><input type="radio" name="grocery-list" value={list._id} checked={selectedListId === list._id} onChange={() => setSelectedListId(list._id)} />{list.name}</label>)}
                     </div>
                   )}
-                  <Button className="mt-3 w-full" variant="secondary" disabled={selectedListId === null || isAdding} onClick={() => void addToExisting()}>{isAdding && selectedListId !== null ? "Adding…" : "Add to selected list"}</Button>
-                </div>
+                  <Button className="mt-3 w-full" variant="secondary" disabled={selectedListId === null || isAdding} onClick={() => void addToExisting()}>{adding === "existing" ? "Adding…" : "Add to selected list"}</Button>
+                </fieldset>
               </div>
             </>
           )}
