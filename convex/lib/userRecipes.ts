@@ -4,7 +4,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { parseManualIngredient } from "./manualIngredient";
-import { normalizeRecipeUrl } from "./urls";
+import { normalizeRecipeUrl, sourceSiteFromUrl } from "./urls";
 
 export type UserRecipeFields = {
   title: string;
@@ -24,16 +24,23 @@ export async function ingredientCatalogEntry(
   name: string,
   normalizedName: string,
   unit?: string,
+  category?: string,
 ) {
   const existing = await ctx.db
     .query("ingredients")
     .withIndex("by_normalized_name", (q) => q.eq("normalizedName", normalizedName))
     .first();
-  if (existing !== null) return existing._id;
+  if (existing !== null) {
+    if (category !== undefined && existing.category === undefined) {
+      await ctx.db.patch(existing._id, { category, updatedAt: Date.now() });
+    }
+    return existing._id;
+  }
   const now = Date.now();
   return await ctx.db.insert("ingredients", {
     name,
     normalizedName,
+    category,
     defaultUnit: unit,
     createdAt: now,
     updatedAt: now,
@@ -70,7 +77,7 @@ export async function insertUserRecipe(
     sourceUrl: sourceUrl ?? "",
     normalizedSourceUrl,
     isPublic: false,
-    sourceSite: sourceUrl ? new URL(sourceUrl).hostname.replace(/^www\./, "") : "Manual recipe",
+    sourceSite: sourceUrl ? sourceSiteFromUrl(sourceUrl) : "Manual recipe",
     title: fields.title,
     description: fields.description,
     servings: fields.servings,

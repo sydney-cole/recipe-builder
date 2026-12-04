@@ -36,12 +36,12 @@ export function ImportResultDialog({
           Choose the result to open its recipe page before deciding whether to save it.
         </DialogDescription>
         {importResult === null ? (
-          <Alert className="mt-5 border-red-300 bg-red-50 text-red-900" role="alert">
+          <Alert variant="destructive" className="mt-5 border-red-300 text-red-900">
             <AlertTitle>Recipe import not found</AlertTitle>
             <AlertDescription>It may have been removed. Try importing the link again.</AlertDescription>
           </Alert>
         ) : importId !== null && importResult?.status === "failed" ? (
-          <Alert className="mt-5 border-red-300 bg-red-50 text-red-900" role="alert">
+          <Alert variant="destructive" className="mt-5 border-red-300 text-red-900">
             <AlertTitle>Recipe import failed</AlertTitle>
             <AlertDescription>{recipeImportFailureMessage(importResult.errorMessage)}</AlertDescription>
             {importResult.canRetry

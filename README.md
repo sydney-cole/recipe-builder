@@ -25,7 +25,16 @@ After cloning or pulling the repository, install the dependencies:
 npm install
 ```
 
-Start the Next.js development server:
+Start Convex first. On the first run it connects the checkout to a development
+deployment and writes `NEXT_PUBLIC_CONVEX_URL` and `CONVEX_DEPLOYMENT` to
+`.env.local`; the frontend cannot start without them.
+
+```sh
+npx convex dev
+```
+
+Then, in a second terminal in the project root, start the Next.js development
+server:
 
 ```sh
 npm run dev
@@ -34,13 +43,6 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) in a browser. The development
 server supports hot reload, so saved frontend changes should appear without
 restarting it.
-
-The authenticated application and Recipe Book require Convex. Open a second
-terminal in the project root and run:
-
-```sh
-npx convex dev
-```
 
 Keep both terminals running during full-stack development:
 
@@ -53,8 +55,7 @@ Keep both terminals running during full-stack development:
 Before sharing changes, run:
 
 ```sh
-npm run typecheck
-npm run lint
+npm run check   # typecheck, lint, and tests
 npm run build
 ```
 
@@ -74,8 +75,9 @@ Keep tests beside the module they exercise using `*.test.ts` or `*.test.tsx`.
 Every bug fix should include a regression test, and new Convex functions should
 cover both authorized and unauthorized callers. Generated coverage output is
 written to `coverage/` and should not be committed. The GitHub Actions CI
-workflow runs checks, coverage floors, and a production build on pushes and
-pull requests.
+workflow runs the typecheck, lint, tests with coverage floors, and a
+production build on pull requests and on pushes to `main`. It sets a placeholder
+`NEXT_PUBLIC_CONVEX_URL`, so no deployment is needed.
 
 ## Frontend features currently supported
 
@@ -125,9 +127,15 @@ The frontend currently includes the following responsive, navigable flows:
   stored immediately. Changes made to the same list elsewhere appear in an
   open editor, and saving removes only the items that were removed in that
   editor. Items from recipes are grouped by store section.
+- **Meal Plan (beta):** a weekly breakfast, lunch, and dinner grid. Meals can be
+  recipes, quick picks such as Leftovers or Eating out, or free text with items
+  to buy. Recipe meals have their own serving counts and can be marked as
+  leftovers of an earlier meal. A week's plan creates or updates one grocery
+  list, scaling recipe amounts to the planned servings; updating keeps the
+  changes made to that list by hand.
 - **Settings:** profile details and account deletion.
 - **Design-system states:** responsive layouts, accessible focus behavior,
-  loading skeletons, status badges, alerts, dialogs, empty-state scaffolding,
+  loading skeletons, alerts, dialogs, empty-state scaffolding,
   and a custom not-found page.
 
 Generated recipe lists and manually created lists use the Convex-backed editor;

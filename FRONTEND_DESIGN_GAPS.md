@@ -8,7 +8,7 @@ pass.
 ## Recipe generation and review
 
 - **Processing state:** presentation while the page is scraped and the
-  Anthropic recipe agent converts the scraped evidence into structured data.
+  recipe agent converts the scraped evidence into structured data.
 - **Review-needed state:** placement and hierarchy for agent warnings and
   truncated-scrape warnings.
 - **Retry:** failed imports offer **Try again** in the notification and the

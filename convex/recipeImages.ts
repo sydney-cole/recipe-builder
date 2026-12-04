@@ -5,19 +5,12 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { readBodyWithLimit } from "./lib/boundedFetch";
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES } from "./lib/images";
 import { assertPublicResolution } from "./lib/publicDns";
 import { isPublicUrlHostname } from "./lib/urls";
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 20_000;
-const ALLOWED_IMAGE_TYPES = new Set([
-  "image/avif",
-  "image/gif",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-]);
 
 function safeImageUrl(value: string) {
   const url = new URL(value);

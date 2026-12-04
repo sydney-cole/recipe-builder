@@ -1,8 +1,7 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { BookCheck, BookPlus, LoaderCircle } from "lucide-react";
-import { useState } from "react";
 import { AddRecipeToListButton } from "@/components/grocery/add-recipe-to-list-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,24 +9,11 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { CurrentRecipeButton } from "./current-recipe-button";
+import { useAddToBook } from "./use-add-to-book";
 
 export function RecipePreviewModal({ recipeId, onClose }: { recipeId: Id<"recipes">; onClose: () => void }) {
   const data = useQuery(api.recipes.get, { recipeId });
-  const addToBook = useMutation(api.recipeCards.addToBook);
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  async function save() {
-    setIsSaving(true);
-    setError("");
-    try {
-      await addToBook({ recipeId });
-    } catch {
-      setError("We couldn’t add this recipe to your book. Try again.");
-    } finally {
-      setIsSaving(false);
-    }
-  }
+  const { save, isSaving, failed } = useAddToBook(recipeId);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -68,7 +54,7 @@ export function RecipePreviewModal({ recipeId, onClose }: { recipeId: Id<"recipe
                 </ol>
               </section>
             </div>
-            {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700" role="alert">{error}</p>}
+            {failed && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700" role="alert">We couldn’t add this recipe to your book. Try again.</p>}
             <div className="mt-6 cluster">
               <CurrentRecipeButton recipeId={recipeId} size="default" />
               <Button onClick={() => void save()} disabled={isSaving || data.saved !== null}>

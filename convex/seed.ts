@@ -141,7 +141,7 @@ export const seed = internalMutation({
         }
         const existingIngredients = await ctx.db
           .query("recipeIngredients")
-          .withIndex("by_recipe", (q) => q.eq("recipeId", existingRecipe._id))
+          .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", existingRecipe._id))
           .collect();
 
         for (const [index, sampleIngredient] of sample.ingredients.entries()) {

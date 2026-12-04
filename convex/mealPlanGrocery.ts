@@ -17,7 +17,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { catalogCategory, sourceRecipeIdsOf, validListName } from "./groceryLists";
+import { catalogCategory, MAX_LIST_ITEMS, sourceRecipeIdsOf, validListName } from "./lib/groceryLists";
 import { requireUser } from "./lib/auth";
 import { displayedQuantity, ingredientMatchKey } from "./lib/groceryMerge";
 import { mealPlanEntriesInRange, validDateKey } from "./lib/mealPlan";
@@ -27,18 +27,17 @@ import {
   derivePlanItems,
   LEFTOVER_DAYS,
   planCooks,
+  mealSlotValidator,
   sortNotIncluded,
   type PlanEntry,
   type PlanItemSource,
 } from "./lib/mealPlanGrocery";
 import { canAccessRecipe } from "./lib/recipeAccess";
 
-const MAX_LIST_ITEMS = 500;
 const INGREDIENTS_PER_RECIPE = 200;
 const SOURCES_PER_ITEM = 100;
 
-const mealSlot = v.union(v.literal("breakfast"), v.literal("lunch"), v.literal("dinner"));
-const slotRef = { entryId: v.id("mealPlanEntries"), date: v.string(), slot: mealSlot };
+const slotRef = { entryId: v.id("mealPlanEntries"), date: v.string(), slot: mealSlotValidator };
 const notIncludedValidator = v.object({
   ...slotRef,
   title: v.string(),

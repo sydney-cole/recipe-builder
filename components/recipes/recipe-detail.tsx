@@ -21,6 +21,7 @@ import { RecipeEditor } from "./recipe-editor";
 import { RecipeIngredients } from "./recipe-ingredients";
 import { CurrentRecipeButton } from "./current-recipe-button";
 import { RemoveRecipeButton } from "./remove-recipe-button";
+import { useAddToBook } from "./use-add-to-book";
 
 const RECIPE_BOOK = { href: "/app/recipe-book", label: "Back to Recipe Book" };
 
@@ -29,7 +30,6 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
   const data = useQuery(api.recipes.get, { recipeId });
   const setNotes = useMutation(api.recipeCards.setNotes);
   const acknowledgeReview = useMutation(api.recipeCards.acknowledgeReview);
-  const addToBook = useMutation(api.recipeCards.addToBook);
   const setFavorite = useMutation(api.recipeCards.setFavorite);
   const [servings, setServings] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
@@ -38,7 +38,7 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [isSavingToBook, setIsSavingToBook] = useState(false);
+  const { save: addToBook, isSaving: isSavingToBook } = useAddToBook(recipeId as Id<"recipes">);
 
   if (data === undefined) return <div className="page-container" role="status" aria-live="polite"><span className="sr-only">Loading recipe…</span><Skeleton className="h-10 w-48" /><Skeleton className="mt-6 h-96" /></div>;
   if (data === null) return <div className="page-container"><EmptyState icon={Pencil} headingLevel={1} title="Recipe not found" description="It may have been removed or belong to another account." action={<Button asChild><Link href="/app/recipe-book">Back to Recipe Book</Link></Button>} /></div>;
@@ -72,15 +72,8 @@ export function RecipeDetail({ recipeId, back = RECIPE_BOOK }: { recipeId: strin
 
   async function saveToBook() {
     setError("");
-    setIsSavingToBook(true);
-    try {
-      await addToBook({ recipeId: recipeDocId });
-      setMessage("Recipe added to your Recipe Book.");
-    } catch {
-      setError("We couldn’t add this recipe to your book.");
-    } finally {
-      setIsSavingToBook(false);
-    }
+    if (await addToBook()) setMessage("Recipe added to your Recipe Book.");
+    else setError("We couldn’t add this recipe to your book.");
   }
 
   async function toggleFavorite() {

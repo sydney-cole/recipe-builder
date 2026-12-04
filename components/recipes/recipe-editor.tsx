@@ -7,23 +7,19 @@ import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { recipeArt } from "@/lib/data/recipe-view";
 import { FoodArt } from "./food-art";
+import { optionalNumber } from "@/lib/utils";
 
 type RecipeData = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
 
 const IMAGE_TYPES = ["image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_TAGS = 20;
-
-function optionalNumber(value: string) {
-  if (!value.trim()) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function IngredientEditor({ ingredient, onError }: { ingredient: Doc<"recipeIngredients">; onError: (message: string) => void }) {
   const updateIngredient = useMutation(api.recipeCards.updateIngredient);
@@ -32,6 +28,8 @@ function IngredientEditor({ ingredient, onError }: { ingredient: Doc<"recipeIngr
   const [quantity, setQuantity] = useState(ingredient.quantityText ?? (ingredient.quantity === undefined ? "" : String(ingredient.quantity)));
   const [unit, setUnit] = useState(ingredient.unit ?? "");
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   async function save() {
     if (!name.trim()) return onError("Ingredient names cannot be empty.");
@@ -55,12 +53,15 @@ function IngredientEditor({ ingredient, onError }: { ingredient: Doc<"recipeIngr
   }
 
   async function remove() {
-    if (!window.confirm(`Remove ${ingredient.name} from this recipe?`)) return;
     onError("");
+    setIsRemoving(true);
     try {
       await removeIngredient({ recipeIngredientId: ingredient._id });
     } catch {
       onError(`We couldn’t remove ${ingredient.name}.`);
+    } finally {
+      setIsRemoving(false);
+      setConfirmingRemove(false);
     }
   }
 
@@ -70,7 +71,17 @@ function IngredientEditor({ ingredient, onError }: { ingredient: Doc<"recipeIngr
       <Input value={quantity} maxLength={100} onChange={(event) => setQuantity(event.target.value)} aria-label={`Quantity for ${ingredient.name}`} placeholder="qty" />
       <Input value={unit} maxLength={100} onChange={(event) => setUnit(event.target.value)} aria-label={`Unit for ${ingredient.name}`} placeholder="unit" />
       <Button size="icon" variant="secondary" disabled={isSaving} onClick={() => void save()} aria-label={`Save ${ingredient.name}`}><Save size={16} /></Button>
-      <Button size="icon" variant="ghost" onClick={() => void remove()} aria-label={`Remove ${ingredient.name}`}><Trash2 size={16} /></Button>
+      <Button size="icon" variant="ghost" onClick={() => setConfirmingRemove(true)} aria-label={`Remove ${ingredient.name}`}><Trash2 size={16} /></Button>
+      <Dialog open={confirmingRemove} onOpenChange={(open) => { if (!isRemoving) setConfirmingRemove(open); }}>
+        <DialogContent>
+          <DialogTitle>Remove {ingredient.name}?</DialogTitle>
+          <DialogDescription>It will be removed from this recipe. Grocery lists that already include it keep it.</DialogDescription>
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            <Button variant="secondary" disabled={isRemoving} onClick={() => setConfirmingRemove(false)}>Cancel</Button>
+            <Button variant="destructive" disabled={isRemoving} onClick={() => void remove()}>{isRemoving ? "Removing…" : "Remove"}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

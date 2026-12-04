@@ -31,7 +31,7 @@ export function SettingsPanel() {
 
   if (user === null) {
     return (
-      <Alert className="max-w-3xl border-red-200 bg-red-50" role="alert">
+      <Alert variant="destructive" className="max-w-3xl">
         <AlertTitle>Settings unavailable</AlertTitle>
         <AlertDescription>Sign in again to manage your settings.</AlertDescription>
       </Alert>

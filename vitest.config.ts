@@ -21,8 +21,11 @@ export default defineConfig({
     alias: { "@": projectRoot },
   },
   test: {
-    environment: "jsdom",
     globals: true,
+    projects: [
+      { extends: true, test: { name: "node", environment: "node", include: ["**/*.test.ts"], exclude: ["node_modules/**"] } },
+      { extends: true, test: { name: "dom", environment: "jsdom", include: ["**/*.test.tsx"], exclude: ["node_modules/**"] } },
+    ],
     setupFiles: ["./vitest.setup.ts"],
     // Transform the password hasher so its `.wasm` import goes through the
     // plugin above instead of Node's own WebAssembly loader.

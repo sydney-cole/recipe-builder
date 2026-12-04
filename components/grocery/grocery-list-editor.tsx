@@ -32,7 +32,6 @@ export function GroceryListEditor({
   initialName = "Untitled grocery list",
   listId,
   needsInitialSave = listId === undefined,
-  canSave = true,
   initialSaveState = "idle",
   onSaved,
 }: {
@@ -40,7 +39,6 @@ export function GroceryListEditor({
   initialName?: string;
   listId?: string;
   needsInitialSave?: boolean;
-  canSave?: boolean;
   initialSaveState?: "idle" | "saved";
   onSaved?: () => void;
 }) {
@@ -231,7 +229,7 @@ export function GroceryListEditor({
     (!dirty && !needsInitialSave);
   const saveLabel =
     saveState === "saving" ? "Saving…" : needsInitialSave ? "Save list" : "Update list";
-  const showBar = isPhone && canSave && dirty && saveState !== "saved";
+  const showBar = isPhone && dirty && saveState !== "saved";
 
   return (
     <div className={`grid gap-6 xl:grid-cols-[1fr_320px]${showBar ? " has-unsaved-bar" : ""}`}>
@@ -348,12 +346,10 @@ export function GroceryListEditor({
                 }}
               />
             </div>
-            {canSave && (
-              <Button className="mt-5 w-full" onClick={persistList} disabled={saveDisabled}>
-                <Save size={17} />
-                {saveLabel}
-              </Button>
-            )}
+            <Button className="mt-5 w-full" onClick={persistList} disabled={saveDisabled}>
+              <Save size={17} />
+              {saveLabel}
+            </Button>
             <LiveRegion>
               {saveState === "saved" && (
                 <p ref={savedMessageRef} tabIndex={-1} className="mt-3 text-sm font-bold text-primary">

@@ -61,7 +61,7 @@ export function RecipeLinkImport() {
           </Button>
         </form>
         {error && (
-          <Alert className="mt-3 border-red-200 bg-red-50" role="alert">
+          <Alert variant="destructive" className="mt-3">
             <AlertTitle>Import unavailable</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>

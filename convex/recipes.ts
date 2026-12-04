@@ -3,6 +3,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { requireUser } from "./lib/auth";
 import { canAccessRecipe } from "./lib/recipeAccess";
+import { importStatus } from "./schema";
 
 const recipeValidator = v.object({
   _id: v.id("recipes"),
@@ -75,20 +76,9 @@ const bookRecipeValidator = v.object({
 
 const RECIPE_BOOK_LIMIT = 500;
 
-const importStatusValidator = v.union(
-  v.literal("queued"),
-  v.literal("scraping"),
-  v.literal("scraped"),
-  v.literal("processing"),
-  v.literal("parsed"),
-  v.literal("needs_review"),
-  v.literal("completed"),
-  v.literal("failed"),
-);
-
 const importReviewValidator = v.object({
   importId: v.id("recipeImports"),
-  status: importStatusValidator,
+  status: importStatus,
   warnings: v.array(v.string()),
   generatedGroceryListId: v.optional(v.id("groceryLists")),
 });

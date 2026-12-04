@@ -6,10 +6,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/convex/_generated/api";
-import { isQuickPick, mealPlanErrorMessage, parseGroceryItems, plannedServings, recipeHrefFromMealPlan, type MealPlanEntry } from "@/lib/meal-plan";
+import { isQuickPick, MAX_SERVINGS, mealPlanErrorMessage, parseGroceryItems, plannedServings, recipeHrefFromMealPlan, type MealPlanEntry } from "@/lib/meal-plan";
 import { cn } from "@/lib/utils";
 
-const MAX_SERVINGS = 100;
 const stepButton = "grid size-7 place-items-center rounded-md border border-border text-muted-foreground hover:bg-surface-subtle disabled:opacity-50";
 const actionButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-surface-subtle disabled:opacity-60";
 

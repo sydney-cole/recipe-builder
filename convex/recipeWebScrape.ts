@@ -7,6 +7,7 @@ import {
   buildRecipeScrapePayload,
   extractRecipeJsonLd,
   extractRecipeRating,
+  scrapeResult,
 } from "./lib/recipeScrape";
 import { readBodyWithLimit } from "./lib/boundedFetch";
 import { assertPublicResolution } from "./lib/publicDns";
@@ -19,19 +20,6 @@ const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 const USER_AGENT =
   "Mozilla/5.0 (compatible; PerfectPlateBot/1.0; +https://perfectplate.app)";
-
-const scrapeResult = v.object({
-  markdown: v.string(),
-  recipeJsonLd: v.optional(v.string()),
-  imageSourceUrl: v.optional(v.string()),
-  pageTitle: v.optional(v.string()),
-  pageDescription: v.optional(v.string()),
-  pageLanguage: v.optional(v.string()),
-  canonicalUrl: v.optional(v.string()),
-  contentType: v.optional(v.string()),
-  statusCode: v.optional(v.number()),
-  truncated: v.boolean(),
-});
 
 function safeRecipeUrl(value: string) {
   const url = new URL(value);

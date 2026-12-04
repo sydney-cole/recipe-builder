@@ -8,16 +8,12 @@ import {
   validateDateRange,
 } from "./lib/mealPlan";
 import { canAccessRecipe } from "./lib/recipeAccess";
+import { MAX_SERVINGS, mealSlotValidator } from "./lib/mealPlanGrocery";
 
-const mealSlot = v.union(
-  v.literal("breakfast"),
-  v.literal("lunch"),
-  v.literal("dinner"),
-);
 const mealPlanEntryValidator = v.object({
   _id: v.id("mealPlanEntries"),
   date: v.string(),
-  slot: mealSlot,
+  slot: mealSlotValidator,
   title: v.string(),
   isLeftovers: v.boolean(),
   servings: v.optional(v.number()),
@@ -36,7 +32,6 @@ const mealPlanEntryValidator = v.object({
 const MAX_RANGE_DAYS = 31;
 const MAX_SLOT_ENTRIES = 10;
 const MAX_TITLE_LENGTH = 80;
-const MAX_SERVINGS = 100;
 const MAX_GROCERY_ITEMS = 20;
 const MAX_GROCERY_ITEM_LENGTH = 100;
 
@@ -127,7 +122,7 @@ export const listRange = query({
 export const add = mutation({
   args: {
     date: v.string(),
-    slot: mealSlot,
+    slot: mealSlotValidator,
     recipeId: v.optional(v.id("recipes")),
     title: v.optional(v.string()),
     isLeftovers: v.optional(v.boolean()),

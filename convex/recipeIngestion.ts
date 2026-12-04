@@ -9,7 +9,8 @@ import {
   mutation,
   type MutationCtx,
 } from "./_generated/server";
-import type { RecipeScrapePayload } from "./lib/recipeScrape";
+import { scrapeResult, type RecipeScrapePayload } from "./lib/recipeScrape";
+import { importStatus } from "./schema";
 import { normalizeRecipeUrl } from "./lib/urls";
 import { requireUser } from "./lib/auth";
 import { MAX_IMPORT_ATTEMPTS } from "./lib/importAttempts";
@@ -28,19 +29,6 @@ export const recipeIngestionWorkflow = new WorkflowManager(
     },
   },
 );
-
-const scrapeResult = v.object({
-  markdown: v.string(),
-  recipeJsonLd: v.optional(v.string()),
-  imageSourceUrl: v.optional(v.string()),
-  pageTitle: v.optional(v.string()),
-  pageDescription: v.optional(v.string()),
-  pageLanguage: v.optional(v.string()),
-  canonicalUrl: v.optional(v.string()),
-  contentType: v.optional(v.string()),
-  statusCode: v.optional(v.number()),
-  truncated: v.boolean(),
-});
 
 const workflowResult = v.union(
   v.object({ kind: v.literal("success"), returnValue: v.any() }),
@@ -198,25 +186,6 @@ export const retryImport = mutation({
   },
 });
 
-export const queueAgentDiscoveredUrl = internalMutation({
-  args: {
-    userId: v.id("users"),
-    sourceUrl: v.string(),
-    sourceQuery: v.string(),
-  },
-  returns: v.id("recipeImports"),
-  handler: async (ctx, args) => {
-    if ((await ctx.db.get(args.userId)) === null) {
-      throw new Error("User was not found");
-    }
-    const queued = await queueRecipeSource(ctx, {
-      ...args,
-      sourceKind: "agent_discovery",
-    });
-    return queued.importId;
-  },
-});
-
 export const queueDiscoveredUrl = mutation({
   args: {
     sourceUrl: v.string(),
@@ -293,16 +262,7 @@ export const importForScrape = internalQuery({
     v.object({
       sourceUrl: v.string(),
       normalizedUrl: v.string(),
-      status: v.union(
-        v.literal("queued"),
-        v.literal("scraping"),
-        v.literal("scraped"),
-        v.literal("processing"),
-        v.literal("parsed"),
-        v.literal("needs_review"),
-        v.literal("completed"),
-        v.literal("failed"),
-      ),
+      status: importStatus,
     }),
   ),
   handler: async (ctx, { importId }) => {
@@ -402,65 +362,6 @@ export const persistScrape = internalMutation({
       updatedAt: now,
     });
     return artifactId;
-  },
-});
-
-// This remains a narrow inspection contract for agent operations. The agent
-// receives source evidence, not a client-authored recipe or grocery list.
-export const agentReadyArtifact = internalQuery({
-  args: { importId: v.id("recipeImports") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      artifactId: v.id("recipeScrapeArtifacts"),
-      sourceUrl: v.string(),
-      sourceKind: v.optional(
-        v.union(
-          v.literal("direct"),
-          v.literal("email"),
-          v.literal("agent_discovery"),
-        ),
-      ),
-      sourceQuery: v.optional(v.string()),
-      markdown: v.string(),
-      recipeJsonLd: v.optional(v.string()),
-      imageSourceUrl: v.optional(v.string()),
-      pageTitle: v.optional(v.string()),
-      pageDescription: v.optional(v.string()),
-      pageLanguage: v.optional(v.string()),
-      canonicalUrl: v.optional(v.string()),
-      truncated: v.boolean(),
-    }),
-  ),
-  handler: async (ctx, { importId }) => {
-    const recipeImport = await ctx.db.get(importId);
-    if (
-      recipeImport === null ||
-      !["scraped", "processing", "parsed", "needs_review", "completed"].includes(
-        recipeImport.status,
-      )
-    ) {
-      return null;
-    }
-    const artifact = await ctx.db
-      .query("recipeScrapeArtifacts")
-      .withIndex("by_import", (q) => q.eq("importId", importId))
-      .unique();
-    if (artifact === null) return null;
-    return {
-      artifactId: artifact._id,
-      sourceUrl: artifact.sourceUrl,
-      sourceKind: recipeImport.sourceKind,
-      sourceQuery: recipeImport.sourceQuery,
-      markdown: artifact.markdown,
-      recipeJsonLd: artifact.recipeJsonLd,
-      imageSourceUrl: artifact.imageSourceUrl,
-      pageTitle: artifact.pageTitle,
-      pageDescription: artifact.pageDescription,
-      pageLanguage: artifact.pageLanguage,
-      canonicalUrl: artifact.canonicalUrl,
-      truncated: artifact.truncated,
-    };
   },
 });
 

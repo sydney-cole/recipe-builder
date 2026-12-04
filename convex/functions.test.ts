@@ -81,6 +81,42 @@ async function createRecipe(
   });
 }
 
+type TestListItem = { name: string; quantity?: number; quantityText?: string; unit?: string };
+
+/** An active grocery list owned by `userId`, with `items` in order. Returns the list and item ids. */
+async function createList(
+  t: AuthTest,
+  userId: Id<"users">,
+  name: string,
+  items: TestListItem[] = [],
+) {
+  return await t.run(async (ctx) => {
+    const now = Date.now();
+    const listId = await ctx.db.insert("groceryLists", {
+      userId,
+      name,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const itemIds: Id<"groceryListItems">[] = [];
+    for (const [index, item] of items.entries()) {
+      const itemName = item.name.trim().toLowerCase();
+      itemIds.push(await ctx.db.insert("groceryListItems", {
+        listId,
+        ...item,
+        name: itemName,
+        normalizedName: itemName,
+        isChecked: false,
+        sortOrder: index + 1,
+        createdAt: now,
+        updatedAt: now,
+      }));
+    }
+    return { listId, itemIds };
+  });
+}
+
 /**
  * Forwards a link the user already imported, so the forward is recorded
  * without starting a workflow. Returns the users the forward was attributed to.
@@ -957,9 +993,8 @@ describe("recipe scrape persistence", () => {
     });
     expect(second).toBe(first);
     await expect(
-      t.query(internal.recipeIngestion.agentReadyArtifact, { importId }),
+      t.query(internal.recipeAgentData.processingInput, { importId }),
     ).resolves.toMatchObject({
-      artifactId: first,
       sourceUrl: "https://example.com/soup",
       sourceKind: "agent_discovery",
       sourceQuery: "bright tomato soup",
@@ -1116,7 +1151,7 @@ describe("agent-generated recipe persistence", () => {
       const recipe = await ctx.db.get(first.recipeId);
       const recipeIngredients = await ctx.db
         .query("recipeIngredients")
-        .withIndex("by_recipe", (q) => q.eq("recipeId", first.recipeId))
+        .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", first.recipeId))
         .collect();
       const groceryLists = await ctx.db
         .query("groceryLists")
@@ -1345,15 +1380,10 @@ describe("editable grocery lists", () => {
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
 
-    const listId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Weekend",
-    });
-    const itemId = await asOwner.mutation(api.groceryLists.addItem, {
+    const {
       listId,
-      name: "Tomatoes",
-      quantity: 2,
-      unit: "lb",
-    });
+      itemIds: [itemId],
+    } = await createList(t, ownerId, "Weekend", [{ name: "Tomatoes", quantity: 2, unit: "lb" }]);
     await expect(
       asOther.mutation(api.groceryLists.updateItem, {
         itemId,
@@ -1367,13 +1397,8 @@ describe("editable grocery lists", () => {
       quantity: 3,
       isChecked: true,
     });
-    await asOwner.mutation(api.groceryLists.updateList, {
-      listId,
-      name: "Saturday market",
-      status: "completed",
-    });
     expect(await asOwner.query(api.groceryLists.get, { listId })).toMatchObject({
-      list: { name: "Saturday market", status: "completed" },
+      list: { name: "Weekend", status: "active" },
       items: [{ name: "cherry tomatoes", quantity: 3, isChecked: true }],
     });
 
@@ -1571,11 +1596,12 @@ describe("grocery list validation branches", () => {
     const asOwner = sessionOf(t, ownerId);
     const recipeId = await createRecipe(t, "pancakes", { requestedBy: ownerId });
     const unrelatedRecipeId = await createRecipe(t, "omelet", { requestedBy: ownerId });
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Milk", quantity: 1, unit: "cup" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Large eggs", quantity: 2 });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "all-purpose flour", quantity: 1, unit: "cup" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "kosher salt", quantity: 0.5, unit: "tsp" });
+    const { listId } = await createList(t, ownerId, "Weekend", [
+      { name: "Milk", quantity: 1, unit: "cup" },
+      { name: "Large eggs", quantity: 2 },
+      { name: "all-purpose flour", quantity: 1, unit: "cup" },
+      { name: "kosher salt", quantity: 0.5, unit: "tsp" },
+    ]);
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.insert("savedRecipes", { userId: ownerId, recipeId, isFavorite: false, createdAt: now, updatedAt: now });
@@ -1634,7 +1660,7 @@ describe("grocery list validation branches", () => {
     expect(created?.items.find((item) => item.normalizedName === "carrots")).toMatchObject({ quantity: 3, quantityText: "3", category: "Produce" });
     expect(created?.items.find((item) => item.normalizedName === "salt")?.quantity).toBeUndefined();
 
-    const weekendId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
+    const { listId: weekendId } = await createList(t, ownerId, "Weekend");
     await asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId, listId: weekendId, servingsMultiplier: 2 });
     const added = await asOwner.query(api.groceryLists.get, { listId: weekendId });
     expect(added?.items.find((item) => item.normalizedName === "carrots")).toMatchObject({ quantity: 4, category: "Produce" });
@@ -1648,10 +1674,10 @@ describe("grocery list validation branches", () => {
     const t = initTest();
     const ownerId = await createSignedInUser(t, "StaleEditorCook");
     const asOwner = sessionOf(t, ownerId);
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Shared trip" });
-    const milkId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Milk" });
-    const breadId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Bread" });
-    const addedElsewhereId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Eggs" });
+    const {
+      listId,
+      itemIds: [milkId, breadId, addedElsewhereId],
+    } = await createList(t, ownerId, "Shared trip", [{ name: "Milk" }, { name: "Bread" }, { name: "Eggs" }]);
 
     await asOwner.mutation(api.groceryLists.save, {
       listId,
@@ -1677,8 +1703,8 @@ describe("grocery list validation branches", () => {
     await t.run(async (ctx) => {
       await ctx.db.insert("recipeIngredients", { recipeId, position: 1, originalText: "2 lemons", name: "Lemons", normalizedName: "lemons", quantity: 2, isOptional: false });
     });
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
-    const otherListId = await asOther.mutation(api.groceryLists.create, { name: "Other" });
+    const { listId } = await createList(t, ownerId, "Weekend");
+    const { listId: otherListId } = await createList(t, otherId, "Other");
 
     await asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId, listId });
     const result = await asOwner.query(api.groceryLists.get, { listId });
@@ -1697,29 +1723,13 @@ describe("grocery list validation branches", () => {
     const otherId = await createSignedInUser(t, "OtherCombiner");
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
-    const firstListId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Dinner",
-    });
-    const secondListId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Weekend",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: firstListId,
-      name: "milk",
-      quantity: 2,
-      unit: "cup",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: secondListId,
-      name: "Milk",
-      quantityText: "3",
-      unit: "cups",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: secondListId,
-      name: "Bread",
-      quantity: 1,
-    });
+    const { listId: firstListId } = await createList(t, ownerId, "Dinner", [
+      { name: "milk", quantity: 2, unit: "cup" },
+    ]);
+    const { listId: secondListId } = await createList(t, ownerId, "Weekend", [
+      { name: "Milk", quantityText: "3", unit: "cups" },
+      { name: "Bread", quantity: 1 },
+    ]);
 
     await expect(
       asOther.mutation(api.groceryLists.combineLists, {
@@ -1859,81 +1869,52 @@ describe("grocery list validation branches", () => {
     });
   });
 
-  it("covers anonymous access, nullable edits, item deletion, and validation", async () => {
+  it("covers anonymous access, nullable edits, and validation", async () => {
     const t = initTest();
     const ownerId = await createSignedInUser(t, "ListEditor");
     const otherId = await createSignedInUser(t, "ListViewer");
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
+    const saveArgs = { requestId: "bounded-list-fields", name: "Editable list", items: [] };
+    const savedItem = { name: "Milk", isChecked: false, sortOrder: 1 };
 
     await expect(t.query(api.groceryLists.listMine)).rejects.toThrow(
       /Unauthenticated/,
     );
     await expect(
-      t.mutation(api.groceryLists.create, { name: "Anonymous" }),
+      t.mutation(api.groceryLists.save, saveArgs),
     ).rejects.toThrow(/Unauthenticated/);
     await expect(
-      asOwner.mutation(api.groceryLists.create, { name: "  " }),
+      asOwner.mutation(api.groceryLists.save, { ...saveArgs, name: "  " }),
     ).rejects.toThrow(/List name/);
 
-    const listId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Editable list",
-    });
+    const {
+      listId,
+      itemIds: [firstItemId],
+    } = await createList(t, ownerId, "Editable list", [{ name: "Milk" }]);
     expect(await asOther.query(api.groceryLists.get, { listId })).toBeNull();
     expect(await asOwner.query(api.groceryLists.listMine)).toHaveLength(1);
     await expect(
-      asOwner.mutation(api.groceryLists.updateList, { listId, name: " " }),
-    ).rejects.toThrow(/List name/);
-    await asOwner.mutation(api.groceryLists.updateList, {
-      listId,
-      status: "active",
-    });
-    await expect(
-      asOwner.mutation(api.groceryLists.addItem, { listId, name: " " }),
+      asOwner.mutation(api.groceryLists.save, { ...saveArgs, listId, items: [{ ...savedItem, name: " " }] }),
     ).rejects.toThrow(/Item name/);
     await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
-        listId,
-        name: "Milk",
-        quantity: -1,
-      }),
+      asOwner.mutation(api.groceryLists.updateItem, { itemId: firstItemId, quantity: -1 }),
     ).rejects.toThrow(/Quantity/);
     await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
+      asOwner.mutation(api.groceryLists.save, {
+        ...saveArgs,
         listId,
-        name: "Milk",
-        unit: "x".repeat(101),
+        items: [{ ...savedItem, unit: "x".repeat(101) }],
       }),
     ).rejects.toThrow(/Unit must be at most 100 characters/);
     await expect(
       asOwner.mutation(api.groceryLists.save, {
+        ...saveArgs,
         listId,
-        requestId: "bounded-list-fields",
-        name: "Editable list",
-        items: [
-          {
-            name: "Milk",
-            notes: "x".repeat(501),
-            isChecked: false,
-            sortOrder: 1,
-          },
-        ],
+        items: [{ ...savedItem, notes: "x".repeat(501) }],
       }),
     ).rejects.toThrow(/Notes must be at most 500 characters/);
 
-    const firstItemId = await asOwner.mutation(api.groceryLists.addItem, {
-      listId,
-      name: "Milk",
-    });
-    const secondItemId = await asOwner.mutation(api.groceryLists.addItem, {
-      listId,
-      name: "Bread",
-      quantity: null,
-      quantityText: null,
-      unit: null,
-      category: null,
-      notes: null,
-    });
     await asOwner.mutation(api.groceryLists.updateItem, {
       itemId: firstItemId,
       quantity: null,
@@ -1955,15 +1936,6 @@ describe("grocery list validation branches", () => {
         quantity: Number.POSITIVE_INFINITY,
       }),
     ).rejects.toThrow();
-
-    await asOwner.mutation(api.groceryLists.removeItem, {
-      itemId: secondItemId,
-    });
-    await expect(
-      asOwner.mutation(api.groceryLists.removeItem, {
-        itemId: secondItemId,
-      }),
-    ).rejects.toThrow(/not found/);
   });
 
   it("cleans generated-list provenance and enforces the item limit", async () => {
@@ -2031,18 +2003,30 @@ describe("grocery list validation branches", () => {
       };
     });
 
-    await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
-        listId,
-        name: "Overflow",
-      }),
-    ).rejects.toThrow(/at most 500/);
-    await asOwner.mutation(api.groceryLists.removeItem, {
-      itemId: sourcedItemId,
+    const overflowRecipeId = await createRecipe(t, "list-overflow", { requestedBy: ownerId });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("recipeIngredients", {
+        recipeId: overflowRecipeId,
+        position: 1,
+        originalText: "1 pear",
+        name: "Pear",
+        normalizedName: "pear",
+        isOptional: false,
+      });
     });
+    await expect(
+      asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId: overflowRecipeId, listId }),
+    ).rejects.toThrow(/full/);
     await asOwner.mutation(api.groceryLists.removeList, { listId });
     await t.run(async (ctx) => {
       expect((await ctx.db.get(importId))?.generatedGroceryListId).toBeUndefined();
+      expect(await ctx.db.get(sourcedItemId)).toBeNull();
+      expect(
+        await ctx.db
+          .query("groceryListItemSources")
+          .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", sourcedItemId))
+          .first(),
+      ).toBeNull();
     });
   });
 });
@@ -2239,11 +2223,6 @@ describe("agent review and ingestion error branches", () => {
 
     expect(
       await t.query(internal.recipeAgentData.processingInput, {
-        importId: noArtifactId,
-      }),
-    ).toBeNull();
-    expect(
-      await t.query(internal.recipeIngestion.agentReadyArtifact, {
         importId: noArtifactId,
       }),
     ).toBeNull();

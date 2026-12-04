@@ -53,7 +53,7 @@ export function EmailIntake() {
           {inbox === undefined ? (
             <div className="mt-6" role="status" aria-live="polite"><span className="sr-only">Loading recipe inbox address…</span><Skeleton className="h-16" /></div>
           ) : inbox === null ? (
-            <Alert className="mt-6 border-red-200 bg-red-50" role="alert">
+            <Alert variant="destructive" className="mt-6">
               <AlertTitle>Inbox unavailable</AlertTitle>
               <AlertDescription>The shared PerfectPlate inbox is not configured on this deployment.</AlertDescription>
             </Alert>

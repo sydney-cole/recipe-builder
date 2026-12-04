@@ -26,6 +26,14 @@ export function isPublicUrlHostname(hostname: string) {
   return parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part));
 }
 
+export function sourceSiteFromUrl(value: string) {
+  try {
+    return new URL(value).hostname.replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+}
+
 export function normalizeRecipeUrl(value: string) {
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_URL_LENGTH) {

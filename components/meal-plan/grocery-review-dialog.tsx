@@ -13,6 +13,8 @@ import type { NotIncludedReason } from "@/convex/lib/mealPlanGrocery";
 import {
   formatDay,
   formatWeekRange,
+  groceryEntries,
+  MAX_SERVINGS,
   MEAL_SLOTS,
   mealPlanErrorMessage,
   plannedServings,
@@ -20,7 +22,6 @@ import {
   type MealPlanEntry,
 } from "@/lib/meal-plan";
 
-const MAX_SERVINGS = 100;
 const stepButton = "grid size-9 place-items-center rounded-lg border border-border hover:bg-surface-subtle disabled:opacity-50";
 
 function slotOrder(entry: MealPlanEntry) {
@@ -53,11 +54,8 @@ export function GroceryReviewDialog({ open, onOpenChange, weekStart, entries, ex
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const linked = entries
-    .filter((entry) => entry.recipe !== null)
-    .sort((first, second) => first.date.localeCompare(second.date) || slotOrder(first) - slotOrder(second));
-  const cooking = linked.filter((entry) => !entry.isLeftovers);
-  const extras = entries.filter((entry) => entry.recipe === null && entry.groceryItems.length > 0);
+  const { cooking: unsortedCooking, extras } = groceryEntries(entries);
+  const cooking = unsortedCooking.sort((first, second) => first.date.localeCompare(second.date) || slotOrder(first) - slotOrder(second));
 
   async function changeServings(entry: MealPlanEntry, servings: number) {
     setError(null);

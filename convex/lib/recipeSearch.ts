@@ -1,4 +1,4 @@
-import { isLikelyIndividualRecipePage, normalizeRecipeUrl } from "./urls";
+import { isLikelyIndividualRecipePage, normalizeRecipeUrl, sourceSiteFromUrl } from "./urls";
 
 export const MAX_SEARCH_QUERY_LENGTH = 200;
 export const MAX_SEARCH_RESULTS = 4;
@@ -60,7 +60,7 @@ export function selectRecipeResults(rawResults: unknown): RecipeSearchResult[] {
       url,
       title,
       description: clipped(record.content, MAX_DESCRIPTION_LENGTH),
-      source: new URL(url).hostname.replace(/^www\./, ""),
+      source: sourceSiteFromUrl(url) ?? "",
     });
   }
   return selected;

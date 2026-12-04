@@ -14,6 +14,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { CurrentRecipeButton } from "./current-recipe-button";
 import { RemoveRecipeButton } from "./remove-recipe-button";
+import { useAddToBook } from "./use-add-to-book";
 
 export function RecipeCard({
   recipe,
@@ -35,11 +36,8 @@ export function RecipeCard({
   /** Offer removal from the card (the Recipe Book list), behind the usual confirmation. */
   removable?: boolean;
 }) {
-  const [savedLocally, setSavedLocally] = useState(false);
+  const { save, isSaving, savedLocally, failed: saveError } = useAddToBook(recipe.id as Id<"recipes">);
   const saved = !suggested || savedLocally;
-  const [saveError, setSaveError] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const addToBook = useMutation(api.recipeCards.addToBook);
   const setFavorite = useMutation(api.recipeCards.setFavorite);
   const [favoriteError, setFavoriteError] = useState(false);
 
@@ -49,19 +47,6 @@ export function RecipeCard({
       await setFavorite({ recipeId: recipe.id as Id<"recipes">, isFavorite: !recipe.isFavorite });
     } catch {
       setFavoriteError(true);
-    }
-  }
-
-  async function save() {
-    setIsSaving(true);
-    setSaveError(false);
-    try {
-      await addToBook({ recipeId: recipe.id as Id<"recipes"> });
-      setSavedLocally(true);
-    } catch {
-      setSaveError(true);
-    } finally {
-      setIsSaving(false);
     }
   }
 

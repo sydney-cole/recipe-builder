@@ -2,6 +2,7 @@
 // Convex side (`convex/mealPlanGrocery.ts`) loads entries, recipes and
 // ingredients and writes the list; everything decided about quantities lives
 // here, so the client can share `amountEdited`.
+import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import {
   canonicalIngredientName,
@@ -20,6 +21,9 @@ import { parseManualIngredient } from "./manualIngredient";
 
 export const MEAL_SLOT_ORDER = ["breakfast", "lunch", "dinner"] as const;
 export type MealSlot = (typeof MEAL_SLOT_ORDER)[number];
+export const mealSlotValidator = v.union(v.literal("breakfast"), v.literal("lunch"), v.literal("dinner"));
+
+export const MAX_SERVINGS = 100;
 
 export const QUICK_PICKS = ["Leftovers", "Eating out"];
 

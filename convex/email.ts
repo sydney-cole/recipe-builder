@@ -15,6 +15,7 @@ import {
 import { queueRecipeSource } from "./recipeIngestion";
 import { requireUser } from "./lib/auth";
 import { canRetryImport } from "./lib/importAttempts";
+import { importStatus } from "./schema";
 
 const inboundEmailStatus = v.union(
   v.literal("received"),
@@ -146,16 +147,7 @@ export const importResult = query({
   returns: v.union(
     v.null(),
     v.object({
-      status: v.union(
-        v.literal("queued"),
-        v.literal("scraping"),
-        v.literal("scraped"),
-        v.literal("processing"),
-        v.literal("parsed"),
-        v.literal("needs_review"),
-        v.literal("completed"),
-        v.literal("failed"),
-      ),
+      status: importStatus,
       recipeId: v.optional(v.id("recipes")),
       title: v.optional(v.string()),
       description: v.optional(v.string()),

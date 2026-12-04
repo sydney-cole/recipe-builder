@@ -70,7 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <LogOut size={20} strokeWidth={1.9} />
             <span className="nav-label">{isSigningOut ? "Logging out…" : "Log out"}</span>
           </button>
-          {signOutError && <p className="px-3 text-xs font-bold text-red-700" role="alert">Couldn&apos;t sign out. Try again.</p>}
+          {signOutError && <p className="sidebar-error text-xs font-bold text-red-700" role="alert">Couldn&apos;t sign out. Try again.</p>}
           <Link className={cn("nav-link", pathname === "/app/settings" && "active")} href="/app/settings" aria-label="Settings" aria-current={pathname === "/app/settings" ? "page" : undefined}><Settings size={20} /><span className="nav-label">Settings</span></Link>
         </div>
       </aside>

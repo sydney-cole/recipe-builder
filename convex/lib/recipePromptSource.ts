@@ -1,6 +1,6 @@
 export const MAX_PROMPT_MARKDOWN_CHARACTERS = 40_000;
 export const MAX_PROMPT_MARKDOWN_WITH_JSON_LD_CHARACTERS = 15_000;
-export const MAX_PROMPT_JSON_LD_CHARACTERS = 30_000;
+const MAX_PROMPT_JSON_LD_CHARACTERS = 30_000;
 
 // A heading this early is more likely a jump link or page chrome than the start
 // of the reader discussion, so it is not treated as the end of the recipe.
