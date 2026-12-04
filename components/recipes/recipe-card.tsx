@@ -137,12 +137,10 @@ export function RecipeCard({
         </div>
         {favoriteError && <p className="text-xs font-bold text-red-700" role="alert">Couldn&apos;t update your favorites. Try again.</p>}
         {saveError && <p className="text-xs font-bold text-red-700" role="alert">Couldn&apos;t add this recipe to your book. Try again.</p>}
-        <p className="text-xs text-muted-foreground">Source: {recipe.source}</p>
-        {removable && (
-          <div className="recipe-card-remove border-t border-border pt-3">
-            <RemoveRecipeButton className="w-full" recipeId={recipe.id as Id<"recipes">} title={recipe.title} owned={recipe.canEdit === true} label="Remove" />
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 text-xs text-muted-foreground">Source: {recipe.source}</p>
+          {removable && <RemoveRecipeButton className="-my-2 -mr-2 shrink-0" recipeId={recipe.id as Id<"recipes">} title={recipe.title} owned={recipe.canEdit === true} label="Remove" compact />}
+        </div>
       </CardContent>
     </Card>
   );

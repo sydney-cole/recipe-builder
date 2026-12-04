@@ -105,7 +105,7 @@ describe("RecipeBookPage", () => {
     const user = userEvent.setup();
     render(<RecipeBookPage />);
     expect(screen.getByText("2 recipes")).toBeInTheDocument();
-    expect(screen.getByText("2 recipes").parentElement?.nextElementSibling).toHaveClass(
+    expect(screen.getByText("2 recipes").nextElementSibling).toHaveClass(
       "recipe-book-grid",
       "xl:grid-cols-3",
     );

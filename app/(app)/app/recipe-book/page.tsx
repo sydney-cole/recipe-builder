@@ -87,7 +87,7 @@ export default function RecipeBookPage() {
           : <div className="cluster"><Button onClick={() => setManualOpen(true)}><Plus size={17} />Add manually</Button><Button asChild variant="secondary"><Link href="/app/discover">Import recipe</Link></Button></div>}
       />
       {selectionError && <p className="mb-5 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700" role="alert">Couldn&apos;t change the current recipe. Please try again.</p>}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row">
+      <div className="recipe-book-toolbar mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
         <label className="relative flex-1">
           <span className="sr-only">Search Recipe Book</span>
           <Search
@@ -106,33 +106,31 @@ export default function RecipeBookPage() {
           <Heart size={17} fill={favoritesOnly ? "currentColor" : "none"} />Favorites
         </Button>
         {availableTags.length > 0 && (
-          <label className="text-sm text-muted-foreground">
+          <label>
             <span className="sr-only">Filter by tag</span>
-            <select className="h-full min-h-10 rounded-md border border-border bg-white p-2 font-bold text-foreground" value={activeTag} onChange={(event) => setTag(event.target.value)}>
+            <select className="toolbar-select" value={activeTag} onChange={(event) => setTag(event.target.value)}>
               <option value="">All tags</option>
               {availableTags.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
           </label>
         )}
-      </div>
-      {convexRecipes !== undefined && convexRecipes.length >= RECIPE_BOOK_LIMIT && (
-        <p className="mb-4 rounded-lg bg-surface-subtle p-3 text-sm" role="status">
-          Showing your {RECIPE_BOOK_LIMIT} most recently saved recipes. Older recipes are still saved but aren’t listed here.
-        </p>
-      )}
-      <div className="mb-4 flex items-center justify-between">
-        <p className="text-sm font-bold" role="status">
-          {recipes === undefined ? "Loading recipes…" : `${recipes.length} ${recipes.length === 1 ? "recipe" : "recipes"}`}
-        </p>
-        <label className="text-sm text-muted-foreground">
-          Sort:{" "}
-          <select className="rounded-md border border-border bg-white p-2 font-bold text-foreground" value={sort} onChange={(event) => setSort(event.target.value as RecipeSort)}>
+        <label>
+          <span className="sr-only">Sort</span>
+          <select className="toolbar-select" value={sort} onChange={(event) => setSort(event.target.value as RecipeSort)}>
             <option value="recent">Recently added</option>
             <option value="quickest">Quickest</option>
             <option value="az">A–Z</option>
           </select>
         </label>
       </div>
+      {convexRecipes !== undefined && convexRecipes.length >= RECIPE_BOOK_LIMIT && (
+        <p className="mb-4 rounded-lg bg-surface-subtle p-3 text-sm" role="status">
+          Showing your {RECIPE_BOOK_LIMIT} most recently saved recipes. Older recipes are still saved but aren’t listed here.
+        </p>
+      )}
+      <p className="mb-3 text-sm text-muted-foreground" role="status">
+        {recipes === undefined ? "Loading recipes…" : `${recipes.length} ${recipes.length === 1 ? "recipe" : "recipes"}`}
+      </p>
       {recipes === undefined ? (
         <div className="recipe-book-grid grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((item) => <Skeleton className="h-96" key={item} />)}
