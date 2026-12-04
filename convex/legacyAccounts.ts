@@ -84,6 +84,7 @@ export const moveLegacyAccount = internalMutation({
     await ctx.db.patch(newUserId, {
       name: newUser.name ?? legacyUser.name,
       image: newUser.image ?? legacyUser.image,
+      currentRecipeId: newUser.currentRecipeId ?? legacyUser.currentRecipeId,
       createdAt: legacyUser.createdAt ?? legacyUser._creationTime,
       updatedAt: Date.now(),
     });
@@ -99,12 +100,13 @@ export const moveLegacyAccountBatch = internalMutation({
   args: { legacyUserId: v.id("users"), newUserId: v.id("users") },
   returns: v.null(),
   handler: async (ctx, { legacyUserId, newUserId }) => {
-    const [saved, inboxes, inbound, imports, lists] = await Promise.all([
+    const [saved, inboxes, inbound, imports, lists, meals] = await Promise.all([
       ctx.db.query("savedRecipes").withIndex("by_user", (q) => q.eq("userId", legacyUserId)).take(BATCH_SIZE),
       ctx.db.query("userInboxes").withIndex("by_user", (q) => q.eq("userId", legacyUserId)).take(BATCH_SIZE),
       ctx.db.query("inboundRecipeEmails").withIndex("by_user", (q) => q.eq("userId", legacyUserId)).take(BATCH_SIZE),
       ctx.db.query("recipeImports").withIndex("by_requester", (q) => q.eq("requestedBy", legacyUserId)).take(BATCH_SIZE),
       ctx.db.query("groceryLists").withIndex("by_user", (q) => q.eq("userId", legacyUserId)).take(BATCH_SIZE),
+      ctx.db.query("mealPlanEntries").withIndex("by_user_and_date", (q) => q.eq("userId", legacyUserId)).take(BATCH_SIZE),
     ]);
 
     for (const save of saved) {
@@ -121,8 +123,9 @@ export const moveLegacyAccountBatch = internalMutation({
     for (const email of inbound) await ctx.db.patch(email._id, { userId: newUserId });
     for (const item of imports) await ctx.db.patch(item._id, { requestedBy: newUserId });
     for (const list of lists) await ctx.db.patch(list._id, { userId: newUserId });
+    for (const meal of meals) await ctx.db.patch(meal._id, { userId: newUserId });
 
-    const moved = saved.length + inboxes.length + inbound.length + imports.length + lists.length;
+    const moved = saved.length + inboxes.length + inbound.length + imports.length + lists.length + meals.length;
     if (moved > 0) {
       await ctx.scheduler.runAfter(0, internal.legacyAccounts.moveLegacyAccountBatch, {
         legacyUserId,
