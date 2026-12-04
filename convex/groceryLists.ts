@@ -1,6 +1,8 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
@@ -206,13 +208,35 @@ export async function deleteItemWithSources(
   ctx: MutationCtx,
   itemId: Id<"groceryListItems">,
 ) {
-  const sources = await ctx.db
-    .query("groceryListItemSources")
-    .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", itemId))
-    .take(100);
-  for (const source of sources) await ctx.db.delete(source._id);
+  for (;;) {
+    const sources = await ctx.db
+      .query("groceryListItemSources")
+      .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", itemId))
+      .take(100);
+    for (const source of sources) await ctx.db.delete(source._id);
+    if (sources.length < 100) break;
+  }
   await ctx.db.delete(itemId);
 }
+
+const LEFTOVER_ITEM_BATCH_SIZE = 100;
+
+/** Deletes the items of an already deleted list that its deletion did not reach. */
+export const deleteLeftoverItems = internalMutation({
+  args: { listId: v.id("groceryLists") },
+  returns: v.null(),
+  handler: async (ctx, { listId }) => {
+    const items = await ctx.db
+      .query("groceryListItems")
+      .withIndex("by_list", (q) => q.eq("listId", listId))
+      .take(LEFTOVER_ITEM_BATCH_SIZE);
+    for (const item of items) await deleteItemWithSources(ctx, item._id);
+    if (items.length === LEFTOVER_ITEM_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.groceryLists.deleteLeftoverItems, { listId });
+    }
+    return null;
+  },
+});
 
 async function deleteListWithItems(
   ctx: MutationCtx,
@@ -234,6 +258,15 @@ async function deleteListWithItems(
     }
   }
   await ctx.db.delete(list._id);
+  // Callers pass the items they loaded, at most `MAX_LIST_ITEMS`, but a list
+  // can grow past that, so the rest are deleted in the background.
+  const leftover = await ctx.db
+    .query("groceryListItems")
+    .withIndex("by_list", (q) => q.eq("listId", list._id))
+    .first();
+  if (leftover !== null) {
+    await ctx.scheduler.runAfter(0, internal.groceryLists.deleteLeftoverItems, { listId: list._id });
+  }
 }
 
 async function requireOwnedList(

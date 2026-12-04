@@ -6,6 +6,7 @@ import {
 } from "./_generated/server";
 import { requireUser } from "./lib/auth";
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES } from "./lib/images";
+import { deleteImageIfUnused } from "./lib/recipeDeletion";
 import { normalizeIngredientName } from "./lib/ingredientName";
 import { ingredientCatalogEntry, insertUserRecipe } from "./lib/userRecipes";
 import { queueRecipeSource, startRecipeIngestion, type StartIngestion } from "./recipeIngestion";
@@ -651,6 +652,10 @@ export const fillFromImport = mutation({
     if (target.keywords.length === 0) patch.keywords = source.keywords;
     if (source.nutrition !== undefined) patch.nutrition = source.nutrition;
     await ctx.db.patch(target._id, patch);
+    const replacedImage = "imageStorageId" in patch ? target.imageStorageId : undefined;
+    if (replacedImage !== undefined && replacedImage !== patch.imageStorageId) {
+      await deleteImageIfUnused(ctx, replacedImage);
+    }
 
     // The draft only existed to preview this import; one the user chose to
     // keep in their book stays.

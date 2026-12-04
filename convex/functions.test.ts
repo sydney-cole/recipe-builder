@@ -2269,11 +2269,6 @@ describe("agent review and ingestion error branches", () => {
       await ctx.db.delete(id);
       return id;
     });
-    expect(
-      await t.query(internal.recipeIngestion.importForScrape, {
-        importId: missingImportId,
-      }),
-    ).toBeNull();
     await expect(
       t.mutation(internal.recipeIngestion.markScraping, {
         importId: missingImportId,
@@ -2292,7 +2287,9 @@ describe("agent review and ingestion error branches", () => {
         updatedAt: now,
       });
     });
-    await t.mutation(internal.recipeIngestion.markScraping, { importId });
+    await expect(t.mutation(internal.recipeIngestion.markScraping, { importId })).resolves.toEqual({
+      url: "https://example.com/state",
+    });
     await t.mutation(internal.recipeIngestion.markScraping, { importId });
     await t.mutation(internal.recipeIngestion.onIngestionComplete, {
       workflowId: "workflow-state",

@@ -207,7 +207,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_normalized_source_url", ["normalizedSourceUrl"])
-    .index("by_image_storage_id_and_deleted_at", ["imageStorageId", "deletedAt"]),
+    .index("by_image_storage_id_and_deleted_at", ["imageStorageId", "deletedAt"])
+    .index("by_deleted_at", ["deletedAt"]),
 
   // A normalized ingredient catalog used to recognize equivalent ingredients
   // across recipes (for example, "scallions" and "green onions").

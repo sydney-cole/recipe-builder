@@ -115,6 +115,26 @@ describe("importing a link into an existing recipe", () => {
     expect(await t.run((ctx) => ctx.db.get(importId))).toMatchObject({ requestedBy: ada.userId, sourceUrl: url, status: "queued" });
   });
 
+  it("deletes the image a fill replaces", async () => {
+    const t = initAuthTest();
+    const ada = await signedInUser(t, "ada@example.com");
+    const { chili, oldImage } = await t.run(async (ctx) => {
+      const chili = await insertUserRecipe(ctx, ada.userId, { title: "Chili", ingredients: [], instructions: [] });
+      const oldImage = await ctx.storage.store(new NodeBlob(["old"], { type: "image/png" }) as unknown as Blob);
+      await ctx.db.patch(chili, { imageStorageId: oldImage });
+      return { chili, oldImage };
+    });
+    const { importId, imageStorageId } = await finishedImport(t, ada.userId);
+
+    await ada.as.mutation(api.recipeCards.fillFromImport, { recipeId: chili, importId, useImportedTitle: false, replaceExisting: false });
+
+    await t.run(async (ctx) => {
+      expect(await ctx.db.system.get(oldImage)).toBeNull();
+      expect((await ctx.db.get(chili))?.imageStorageId).toBe(imageStorageId);
+      expect(await ctx.db.system.get(imageStorageId)).not.toBeNull();
+    });
+  });
+
   it("fills the same recipe from the import, keeping its id and its title unless accepted", async () => {
     const t = initAuthTest();
     const ada = await signedInUser(t, "ada@example.com");

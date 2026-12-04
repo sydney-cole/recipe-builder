@@ -1,7 +1,6 @@
 "use node";
 
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { readBodyWithLimit } from "./lib/boundedFetch";
@@ -59,34 +58,4 @@ export const storeFromUrl = internalAction({
   args: { url: v.string() },
   returns: v.union(v.id("_storage"), v.null()),
   handler: async (ctx, { url }) => await storeImageFromUrl(ctx, url),
-});
-
-export const backfillMissing = internalAction({
-  args: {},
-  returns: v.object({
-    scanned: v.number(),
-    stored: v.number(),
-  }),
-  handler: async (ctx): Promise<{ scanned: number; stored: number }> => {
-    const recipes = await ctx.runQuery(internal.recipeImagesData.listMissing, {});
-    let stored = 0;
-    for (const recipe of recipes) {
-      try {
-        const scrape = await ctx.runAction(internal.recipeWebScrape.scrapePage, {
-          url: recipe.sourceUrl,
-        });
-        if (!scrape.imageSourceUrl) continue;
-        const imageStorageId = await storeImageFromUrl(ctx, scrape.imageSourceUrl);
-        if (imageStorageId === null) continue;
-        const attached = await ctx.runMutation(internal.recipeImagesData.attach, {
-          recipeId: recipe.recipeId,
-          imageStorageId,
-        });
-        if (attached) stored += 1;
-      } catch {
-        // One unavailable publisher should not prevent other recipes backfilling.
-      }
-    }
-    return { scanned: recipes.length, stored };
-  },
 });

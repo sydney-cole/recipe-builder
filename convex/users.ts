@@ -1,10 +1,10 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { cancel as cancelWorkflow, type WorkflowId } from "@convex-dev/workflow";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { requireUser } from "./lib/auth";
+import { deleteImportAndRecipe } from "./lib/recipeDeletion";
 
 const UNVERIFIED_USER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const UNVERIFIED_USER_BATCH_SIZE = 100;
@@ -62,20 +62,30 @@ export async function copyVerifiedEmail(ctx: MutationCtx, userId: Id<"users">) {
  * so these rows can never sign in once their link has expired.
  */
 export const deleteUnverifiedUsers = internalMutation({
-  args: {},
+  args: { after: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx) => {
+  handler: async (ctx, { after }) => {
     const cutoff = Date.now() - UNVERIFIED_USER_MAX_AGE_MS;
-    // Oldest first, so the stale rows come before any recent sign-ups.
     const candidates = await ctx.db
       .query("users")
-      .withIndex("email", (q) => q.eq("email", undefined))
+      .withIndex("email", (q) =>
+        after === undefined
+          ? q.eq("email", undefined)
+          : q.eq("email", undefined).gt("_creationTime", after),
+      )
       .take(UNVERIFIED_USER_BATCH_SIZE);
     for (const user of candidates) {
       const createdAt = user.createdAt ?? user._creationTime;
       if (user.deletionStage === undefined && createdAt < cutoff) {
         await ctx.db.delete(user._id);
       }
+    }
+    // Rows are read oldest first, so once a batch reaches recent sign-ups the
+    // rest are recent too. Continuing after the last row read, not from the
+    // start, keeps skipped rows (accounts mid-deletion) from being reread.
+    const last = candidates.at(-1);
+    if (candidates.length === UNVERIFIED_USER_BATCH_SIZE && last !== undefined && last._creationTime < cutoff) {
+      await ctx.scheduler.runAfter(0, internal.users.deleteUnverifiedUsers, { after: last._creationTime });
     }
     return null;
   },
@@ -132,14 +142,6 @@ type DeletionStage = NonNullable<Doc<"users">["deletionStage"]>;
 
 const DELETION_BATCH_SIZE = 50;
 
-const RUNNING_IMPORT_STATUSES = new Set<Doc<"recipeImports">["status"]>([
-  "queued",
-  "scraping",
-  "scraped",
-  "processing",
-  "parsed",
-]);
-
 /** Deletes one batch of rows; resolves to true once none are left. */
 function deleteRowsOf<TableName extends TableNames>(
   select: (ctx: MutationCtx, userId: Id<"users">) => { take(n: number): Promise<{ _id: Id<TableName> }[]> },
@@ -163,62 +165,21 @@ async function revokeAuth(ctx: MutationCtx, userId: Id<"users">) {
   return true;
 }
 
-async function deleteRecipeImage(ctx: MutationCtx, recipe: Doc<"recipes">) {
-  const storageId = recipe.imageStorageId;
-  if (storageId === undefined) return;
-  // `fillFromImport` can leave one file on two of the user's recipes; the
-  // file goes with the last of them.
-  const holders = await ctx.db
-    .query("recipes")
-    .withIndex("by_image_storage_id_and_deleted_at", (q) => q.eq("imageStorageId", storageId))
-    .take(2);
-  if (holders.some((holder) => holder._id !== recipe._id)) return;
-  if ((await ctx.db.system.get(storageId)) !== null) await ctx.storage.delete(storageId);
-}
-
-async function cancelIngestion(ctx: MutationCtx, recipeImport: Doc<"recipeImports">) {
-  if (recipeImport.workflowId === undefined || !RUNNING_IMPORT_STATUSES.has(recipeImport.status)) return;
-  try {
-    await cancelWorkflow(ctx, components.workflow, recipeImport.workflowId as WorkflowId);
-  } catch {
-    // The workflow can finish before its import's status catches up, and
-    // canceling a finished workflow throws. Its steps fail once the import is gone.
-  }
-}
-
 /**
- * Deletes the user's imports with everything made from them: the recipe (a
- * manual recipe has a synthetic import too), its ingredients and stored
- * image, and the scrape artifact. A run deletes at most a batch of imports
- * and a batch of ingredients; a recipe with more ingredients is finished by
- * the next run.
+ * Deletes the user's imports with everything made from them. A run deletes at
+ * most a batch of imports and a batch of ingredients; a recipe with more
+ * ingredients is finished by the next run.
  */
 async function deleteRecipeImports(ctx: MutationCtx, userId: Id<"users">) {
   const imports = await ctx.db
     .query("recipeImports")
     .withIndex("by_requester", (q) => q.eq("requestedBy", userId))
     .take(DELETION_BATCH_SIZE);
-  let ingredientBudget = DELETION_BATCH_SIZE;
+  let budget = DELETION_BATCH_SIZE;
   for (const recipeImport of imports) {
-    const recipe = recipeImport.recipeId === undefined ? null : await ctx.db.get(recipeImport.recipeId);
-    if (recipe !== null) {
-      const ingredients = await ctx.db
-        .query("recipeIngredients")
-        .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", recipe._id))
-        .take(ingredientBudget);
-      await Promise.all(ingredients.map((ingredient) => ctx.db.delete(ingredient._id)));
-      ingredientBudget -= ingredients.length;
-      if (ingredientBudget === 0) return false;
-      await deleteRecipeImage(ctx, recipe);
-      await ctx.db.delete(recipe._id);
-    }
-    const artifacts = await ctx.db
-      .query("recipeScrapeArtifacts")
-      .withIndex("by_import", (q) => q.eq("importId", recipeImport._id))
-      .take(DELETION_BATCH_SIZE);
-    await Promise.all(artifacts.map((artifact) => ctx.db.delete(artifact._id)));
-    await cancelIngestion(ctx, recipeImport);
-    await ctx.db.delete(recipeImport._id);
+    const remaining = await deleteImportAndRecipe(ctx, recipeImport, budget);
+    if (remaining === null) return false;
+    budget = remaining;
   }
   return imports.length < DELETION_BATCH_SIZE;
 }

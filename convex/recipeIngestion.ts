@@ -3,14 +3,11 @@ import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
-  internalAction,
   internalMutation,
-  internalQuery,
   mutation,
   type MutationCtx,
 } from "./_generated/server";
-import { scrapeResult, type RecipeScrapePayload } from "./lib/recipeScrape";
-import { importStatus } from "./schema";
+import { scrapeResult } from "./lib/recipeScrape";
 import { normalizeRecipeUrl } from "./lib/urls";
 import { requireUser } from "./lib/auth";
 import { MAX_IMPORT_ATTEMPTS } from "./lib/importAttempts";
@@ -216,19 +213,12 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
   args: { importId: v.id("recipeImports") },
   returns: v.id("recipes"),
   handler: async (step, { importId }): Promise<Id<"recipes">> => {
-    await step.runMutation(internal.recipeIngestion.markScraping, { importId });
-    const scrape = await step.runAction(internal.recipeIngestion.scrapeRecipePage, {
-      importId,
-    });
+    const { url } = await step.runMutation(internal.recipeIngestion.markScraping, { importId });
+    const scrape = await step.runAction(internal.recipeWebScrape.scrapePage, { url });
     await step.runMutation(internal.recipeIngestion.persistScrape, {
       importId,
       scrape,
     });
-    const imageStorageId = scrape.imageSourceUrl
-      ? await step.runAction(internal.recipeImages.storeFromUrl, {
-          url: scrape.imageSourceUrl,
-        })
-      : null;
     const processing = await step.runMutation(
       internal.recipeAgentData.ensureProcessingThread,
       { importId },
@@ -244,6 +234,15 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
       },
       { retry: { maxAttempts: 2, initialBackoffMs: 2_000, base: 2 } },
     );
+    // An incomplete extraction fails the import below, so its image would
+    // only be stored to be thrown away.
+    const complete =
+      generated.extraction.ingredients.length > 0 && generated.extraction.instructions.length > 0;
+    const imageStorageId = scrape.imageSourceUrl && complete
+      ? await step.runAction(internal.recipeImages.storeFromUrl, {
+          url: scrape.imageSourceUrl,
+        })
+      : null;
     const persisted = await step.runMutation(
       internal.recipeAgentData.persistGeneratedRecipe,
       {
@@ -257,30 +256,9 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
   },
 });
 
-export const importForScrape = internalQuery({
-  args: { importId: v.id("recipeImports") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      sourceUrl: v.string(),
-      normalizedUrl: v.string(),
-      status: importStatus,
-    }),
-  ),
-  handler: async (ctx, { importId }) => {
-    const recipeImport = await ctx.db.get(importId);
-    if (recipeImport === null) return null;
-    return {
-      sourceUrl: recipeImport.sourceUrl,
-      normalizedUrl: recipeImport.normalizedUrl,
-      status: recipeImport.status,
-    };
-  },
-});
-
 export const markScraping = internalMutation({
   args: { importId: v.id("recipeImports") },
-  returns: v.null(),
+  returns: v.object({ url: v.string() }),
   handler: async (ctx, { importId }) => {
     const recipeImport = await ctx.db.get(importId);
     if (recipeImport === null) throw new Error("Recipe import was not found");
@@ -291,7 +269,7 @@ export const markScraping = internalMutation({
       recipeImport.status === "needs_review" ||
       recipeImport.status === "completed"
     ) {
-      return null;
+      return { url: recipeImport.normalizedUrl };
     }
     const now = Date.now();
     await ctx.db.patch(importId, {
@@ -301,21 +279,7 @@ export const markScraping = internalMutation({
       startedAt: recipeImport.startedAt ?? now,
       updatedAt: now,
     });
-    return null;
-  },
-});
-
-export const scrapeRecipePage = internalAction({
-  args: { importId: v.id("recipeImports") },
-  returns: scrapeResult,
-  handler: async (ctx, { importId }): Promise<RecipeScrapePayload> => {
-    const recipeImport: { sourceUrl: string; normalizedUrl: string; status: string } | null =
-      await ctx.runQuery(internal.recipeIngestion.importForScrape, { importId });
-    if (recipeImport === null) throw new Error("Recipe import was not found");
-
-    return await ctx.runAction(internal.recipeWebScrape.scrapePage, {
-      url: recipeImport.normalizedUrl,
-    });
+    return { url: recipeImport.normalizedUrl };
   },
 });
 

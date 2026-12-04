@@ -249,9 +249,15 @@ on the import, and uncertain or truncated results are marked as needing review.
 
 The backend exposes authenticated operations for editing recipe fields,
 instructions, ingredients, quantities, personal notes, grocery lists, and
-grocery items. Recipe-card removal is a soft deletion so generated grocery data
-can remain independent; deleting a grocery list removes that list and its item
-provenance without deleting the recipe.
+grocery items. Removing a recipe card hides the recipe at once; it is deleted
+for good, with its import, ingredients and image, 30 days later. Grocery lists
+copy their items, so they keep working after the recipe is gone. Deleting a
+grocery list removes that list and its item provenance without deleting the
+recipe.
+
+A daily scheduled job (`convex/crons.ts`) deletes expired search and
+extraction cache rows, recipes removed more than 30 days ago, stored images no
+recipe uses, and accounts whose confirmation link was never opened.
 
 ### Account email (Resend)
 
@@ -350,6 +356,10 @@ This version moves to Convex Auth 2.0, which cannot yet migrate Convex Auth v1
 accounts. After upgrading, every user registers again. The v1 `users` rows stay
 in the database with their old fields, but those accounts and their data are
 not linked to the newly registered accounts.
+
+Earlier versions deleted an account's data except its imports, which they kept
+with no owner, together with their recipes, ingredients, images and scraped
+pages. The first run of the daily cleanup deletes these.
 
 ## Known limitations
 

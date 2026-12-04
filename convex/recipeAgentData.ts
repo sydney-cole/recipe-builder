@@ -11,7 +11,7 @@ import { sourceSiteFromUrl } from "./lib/urls";
 import { ingredientCatalogEntry } from "./lib/userRecipes";
 
 // Recipe pages get edited, so an old extraction is re-run rather than reused.
-const EXTRACTION_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const EXTRACTION_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function optional<T>(value: T | null): T | undefined {
   return value === null ? undefined : value;
