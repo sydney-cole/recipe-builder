@@ -22,6 +22,7 @@ export function RemoveRecipeButton({
   onRemoved,
   className,
   label,
+  compact = false,
 }: {
   recipeId: Id<"recipes">;
   title: string;
@@ -31,6 +32,7 @@ export function RemoveRecipeButton({
   className?: string;
   /** The visible label; the accessible name always says which recipe. */
   label?: string;
+  compact?: boolean;
 }) {
   const removeCard = useMutation(api.recipeCards.removeCard);
   const removeFromBook = useMutation(api.recipeCards.removeFromBook);
@@ -59,12 +61,14 @@ export function RemoveRecipeButton({
     <>
       <Button
         variant="destructive"
-        className={cn("remove-recipe-button", className)}
-        aria-label={label === undefined ? undefined : `${visible}: ${title}`}
+        size={compact ? "icon" : undefined}
+        className={cn("remove-recipe-button", compact && "remove-recipe-button-compact", className)}
+        aria-label={label === undefined && !compact ? undefined : `${visible}: ${title}`}
+        title={compact ? visible : undefined}
         onClick={() => { setError(""); setConfirming(true); }}
       >
         <Icon size={16} aria-hidden="true" />
-        {visible}
+        {!compact && visible}
       </Button>
       <Dialog open={confirming} onOpenChange={(open) => { if (!removing) setConfirming(open); }}>
         <DialogContent>

@@ -72,6 +72,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
    utility renders in the ghost colour, because these unlayered component
    rules outrank Tailwind's utilities layer. */
 .remove-recipe-button { min-height: 44px; }
+.remove-recipe-button-compact { background: transparent; }
 
 .input { min-height: 44px; width: 100%; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); color: var(--foreground); padding: .65rem .8rem; box-shadow: 0 1px 2px rgb(28 35 27 / .04); }
 .input.discovery-search-input { padding-left: 2.75rem; }
@@ -79,6 +80,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .input.auth-input-with-icon { padding-left: 3rem; padding-right: 3.25rem; }
 .input::placeholder { color: var(--muted-foreground); opacity: 1; }
 .input, select { border-color: #7c8778; }
+.toolbar-select { min-height: 44px; width: 100%; appearance: none; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%231c231b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right .85rem center; color: var(--foreground); padding: .65rem 2.6rem .65rem 1rem; font-weight: 700; cursor: pointer; }
+.toolbar-select:hover { background-color: var(--surface-subtle); }
+@media (min-width: 640px) { .toolbar-select { width: auto; } }
+.recipe-book-toolbar .button { min-height: 44px; }
 .input:focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; }
 .checkbox { display: grid; width: 24px; height: 24px; flex: none; place-items: center; border: 1.5px solid #7c8778; border-radius: 6px; background: white; color: white; }
 .checkbox[data-state="checked"] { border-color: var(--primary); background: var(--primary); }
@@ -201,7 +206,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .recipe-detail-hero .food-art { min-height: 320px; }
 @media (max-width: 767px) {
   .recipe-detail-hero .food-art { min-height: 200px; }
-  .recipe-detail-actions .button, .recipe-card-remove .button { min-height: 44px; }
+  .recipe-detail-actions .button { min-height: 44px; }
 }
 
 @media (max-width: 520px) {
