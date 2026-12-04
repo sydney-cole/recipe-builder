@@ -8,7 +8,7 @@ export type AuthErrorMessage = {
  * The `userError` codes that Convex Auth's email-password hooks return, plus
  * `OTHER_ERROR`, which the hooks use when the call itself threw.
  */
-export type AuthUserError =
+type AuthUserError =
   | { error: "INVALID_EMAIL" }
   | { error: "EMAIL_TAKEN" }
   | { error: "EMAIL_NOT_FOUND" }
@@ -21,7 +21,7 @@ export type AuthUserError =
   | { error: "PASSWORD_TOO_COMMON" }
   | { error: "OTHER_ERROR"; cause: unknown };
 
-export const NO_VERIFIED_ACCOUNT_MESSAGE =
+const NO_VERIFIED_ACCOUNT_MESSAGE =
   "No verified account for that email. Check your inbox for the confirmation link, or sign up again.";
 
 const PASSWORD_TITLE = "Password doesn’t meet the requirements";

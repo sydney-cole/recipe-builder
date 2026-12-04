@@ -53,7 +53,6 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
     () => lists?.filter((list) => list._id !== listId) ?? [],
     [listId, lists],
   );
-  const selectedOtherListId = otherListId;
   const currentList = lists?.find((list) => list._id === listId);
 
   function suggestedName(otherId: string) {
@@ -65,13 +64,13 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
   }
 
   async function combine() {
-    if (!selectedOtherListId || !combinedName.trim()) return;
+    if (!otherListId || !combinedName.trim()) return;
     setError("");
     setWorking("combine");
     try {
       const combinedListId = await combineLists({
         listId: listId as Id<"groceryLists">,
-        otherListId: selectedOtherListId as Id<"groceryLists">,
+        otherListId: otherListId as Id<"groceryLists">,
         requestId,
         name: combinedName,
       });
@@ -191,7 +190,7 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
         )}
       </div>
 
-      <Dialog open={combineOpen} onOpenChange={setCombineOpen}>
+      <Dialog open={combineOpen} onOpenChange={(open) => { if (working === null) setCombineOpen(open); }}>
         <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); focusTrigger(); }}>
           <DialogTitle>Combine grocery lists</DialogTitle>
           <DialogDescription>
@@ -209,7 +208,7 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
               </span>
               <select
                 className="h-11 w-full rounded-lg border border-border bg-white px-3"
-                value={selectedOtherListId}
+                value={otherListId}
                 onChange={(event) => {
                   setOtherListId(event.target.value);
                   setCombinedName(suggestedName(event.target.value));
@@ -245,13 +244,13 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
             </p>
           )}
           <div className="mt-6 flex justify-end gap-3">
-            <Button variant="ghost" onClick={() => setCombineOpen(false)}>
+            <Button variant="ghost" disabled={working !== null} onClick={() => setCombineOpen(false)}>
               Cancel
             </Button>
             <Button
               onClick={combine}
               disabled={
-                !selectedOtherListId ||
+                !otherListId ||
                 !combinedName.trim() ||
                 working === "combine"
               }
@@ -263,7 +262,7 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      <Dialog open={deleteOpen} onOpenChange={(open) => { if (working === null) setDeleteOpen(open); }}>
         <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); focusTrigger(); }}>
           <DialogTitle>Delete this grocery list?</DialogTitle>
           <DialogDescription>
@@ -276,7 +275,7 @@ export function GroceryListActions({ listId, listName }: { listId: string; listN
             </p>
           )}
           <div className="mt-6 flex justify-end gap-3">
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+            <Button variant="ghost" disabled={working !== null} onClick={() => setDeleteOpen(false)}>
               Cancel
             </Button>
             <Button

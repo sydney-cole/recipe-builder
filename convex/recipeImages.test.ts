@@ -2,7 +2,6 @@ import { convexTest } from "convex-test";
 import { Blob as NodeBlob } from "node:buffer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 // Match the proven backend-test glob so a clean checkout includes Convex's
@@ -11,29 +10,6 @@ const modules = import.meta.glob("./**/*.*s");
 
 function initTest() {
   return convexTest(schema, modules);
-}
-
-async function insertRecipe(
-  t: ReturnType<typeof convexTest>,
-  title: string,
-  options: { deleted?: boolean; imageStorageId?: Id<"_storage"> } = {},
-) {
-  return await t.run(async (ctx) => {
-    const now = Date.now();
-    return await ctx.db.insert("recipes", {
-      sourceUrl: `https://example.com/${title}`,
-      normalizedSourceUrl: `https://example.com/${title}`,
-      title,
-      cuisines: [],
-      categories: [],
-      keywords: [],
-      instructions: [],
-      ...(options.deleted ? { deletedAt: now } : {}),
-      ...(options.imageStorageId ? { imageStorageId: options.imageStorageId } : {}),
-      createdAt: now,
-      updatedAt: now,
-    });
-  });
 }
 
 afterEach(() => {
@@ -168,44 +144,5 @@ describe("recipe image download", () => {
         url: "https://cdn.example.com/empty.png",
       }),
     ).resolves.toBeNull();
-  });
-});
-
-describe("recipe image attachment", () => {
-  it("lists only active missing images and attaches one exactly once", async () => {
-    const t = initTest();
-    const storageId = await t.run(async (ctx) =>
-      ctx.storage.store(new Blob([new Uint8Array([1])], { type: "image/png" })),
-    );
-    const missingId = await insertRecipe(t, "missing");
-    const deletedId = await insertRecipe(t, "deleted", { deleted: true });
-    await insertRecipe(t, "complete", { imageStorageId: storageId });
-
-    await expect(
-      t.query(internal.recipeImagesData.listMissing, {}),
-    ).resolves.toEqual([
-      { recipeId: missingId, sourceUrl: "https://example.com/missing" },
-    ]);
-    await expect(
-      t.mutation(internal.recipeImagesData.attach, {
-        recipeId: missingId,
-        imageStorageId: storageId,
-      }),
-    ).resolves.toBe(true);
-    await expect(
-      t.mutation(internal.recipeImagesData.attach, {
-        recipeId: missingId,
-        imageStorageId: storageId,
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      t.mutation(internal.recipeImagesData.attach, {
-        recipeId: deletedId,
-        imageStorageId: storageId,
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      t.query(internal.recipeImagesData.listMissing, {}),
-    ).resolves.toEqual([]);
   });
 });

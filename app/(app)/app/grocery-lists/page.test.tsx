@@ -2,12 +2,11 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import GroceryListsPage from "./page";
 
-vi.mock("@/convex/_generated/api", () => ({ api: { groceryLists: { listMine: "listMine", itemProgress: "itemProgress", summary: "summary" } } }));
+vi.mock("@/convex/_generated/api", () => ({ api: { groceryLists: { listMine: "listMine", itemProgress: "itemProgress" } } }));
 
 vi.mock("convex/react", () => ({
   useQuery: (query: string) => {
     if (query === "itemProgress") return { total: 7, checked: 7 };
-    if (query === "summary") return { isComplete: true };
     return [
         {
           _id: "list-123",
@@ -41,7 +40,7 @@ describe("GroceryListsPage", () => {
   it("links saved Convex lists back to their editors", () => {
     render(<GroceryListsPage />);
 
-    expect(screen.getByRole("link", { name: "Open Weekend trip" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Weekend trip" })).toHaveAttribute(
       "href",
       "/app/grocery-lists/list-123",
     );
@@ -64,11 +63,10 @@ describe("GroceryListsPage", () => {
     expect(createCard).toHaveClass("h-64");
   });
 
-  it("keeps the editor link focus ring inside its clipping card", () => {
+  it("describes each list link with its completion and progress", () => {
     render(<GroceryListsPage />);
-    expect(screen.getByRole("link", { name: "Open Weekend trip" })).toHaveClass(
-      "focus-visible:ring-2",
-      "focus-visible:ring-inset",
-    );
+    const link = screen.getByRole("link", { name: "Weekend trip" });
+    expect(link).toHaveAccessibleDescription(/List Completed.*Manual grocery list.*0 of 7 left/);
+    expect(link.parentElement).toHaveClass("card");
   });
 });

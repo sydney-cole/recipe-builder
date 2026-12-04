@@ -123,7 +123,7 @@ Use `--primary` with white text. Use the lighter accent colors only as backgroun
 
 ### Dark mode
 
-Dark mode is optional for the hackathon build. If implemented, use warm charcoal rather than pure black:
+Dark mode is optional for now. If implemented, use warm charcoal rather than pure black:
 
 - Background `#161A16`
 - Surface `#202620`
@@ -449,7 +449,7 @@ Do not simply shrink desktop layouts. Reorder actions so the most common mobile 
 
 ## Accessibility requirements
 
-- Meet WCAG 2.2 AA for the hackathon build.
+- Meet WCAG 2.2 AA.
 - Maintain at least 4.5:1 contrast for normal text and 3:1 for large text and meaningful UI graphics.
 - Use semantic landmarks: header, nav, main, aside, and footer.
 - Provide a skip-to-content link.

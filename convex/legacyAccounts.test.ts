@@ -11,9 +11,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function createLegacyUser(t: AuthTest, email: string) {
+async function createLegacyUser(t: AuthTest, email: string, currentRecipeId?: Id<"recipes">) {
   return await t.run(async (ctx) =>
-    ctx.db.insert("users", { name: "Ana Legacy", email, createdAt: 1 }),
+    ctx.db.insert("users", { name: "Ana Legacy", email, createdAt: 1, currentRecipeId }),
   );
 }
 
@@ -70,6 +70,16 @@ async function seedLegacyData(t: AuthTest, legacyUserId: Id<"users">, recipeId: 
       linkCount: 1,
       queuedCount: 1,
     });
+    await ctx.db.insert("mealPlanEntries", {
+      userId: legacyUserId,
+      date: "2026-01-05",
+      slot: "dinner",
+      recipeId,
+      title: "Soup",
+      isLeftovers: false,
+      createdAt: now,
+      updatedAt: now,
+    });
   });
 }
 
@@ -92,8 +102,8 @@ describe("legacy account moves", () => {
 
   it("moves every user-owned row to the new account and deletes the v1 row", async () => {
     const t = initAuthTest();
-    const legacyUserId = await createLegacyUser(t, "ana@example.com");
     const recipeId = await createRecipe(t, "soup");
+    const legacyUserId = await createLegacyUser(t, "ana@example.com", recipeId);
     await seedLegacyData(t, legacyUserId, recipeId);
     const { userId: newUserId } = await signedInUser(t, "ana@example.com");
     await t.run(async (ctx) => {
@@ -112,7 +122,7 @@ describe("legacy account moves", () => {
     await t.run(async (ctx) => {
       expect(await ctx.db.get(legacyUserId)).toBeNull();
       const newUser = await ctx.db.get(newUserId);
-      expect(newUser).toMatchObject({ name: "Ana Legacy", email: "ana@example.com", createdAt: 1 });
+      expect(newUser).toMatchObject({ name: "Ana Legacy", email: "ana@example.com", createdAt: 1, currentRecipeId: recipeId });
 
       const saved = await ctx.db.query("savedRecipes").collect();
       expect(saved).toHaveLength(1);
@@ -124,6 +134,8 @@ describe("legacy account moves", () => {
       expect(imports.map((item) => item.requestedBy)).toEqual([newUserId]);
       const inbound = await ctx.db.query("inboundRecipeEmails").collect();
       expect(inbound.map((email) => email.userId)).toEqual([newUserId]);
+      const meals = await ctx.db.query("mealPlanEntries").collect();
+      expect(meals.map((meal) => meal.userId)).toEqual([newUserId]);
     });
   });
 

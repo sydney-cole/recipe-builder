@@ -1,15 +1,14 @@
 "use client";
 
-import { useMutation } from "convex/react";
 import { BookPlus, ExternalLink } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { AddRecipeToListButton } from "@/components/grocery/add-recipe-to-list-button";
 import { CurrentRecipeButton } from "@/components/recipes/current-recipe-button";
+import { LiveRegion } from "@/components/feedback/live-region";
 import { Button } from "@/components/ui/button";
-import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { RemoveRecipeButton } from "./remove-recipe-button";
+import { useAddToBook } from "./use-add-to-book";
 
 export function RecipePreviewActions({
   recipeId,
@@ -27,24 +26,8 @@ export function RecipePreviewActions({
   canEdit?: boolean;
 }) {
   const router = useRouter();
-  const addToBook = useMutation(api.recipeCards.addToBook);
-  const [isSaving, setIsSaving] = useState(false);
-  const [savedLocally, setSavedLocally] = useState(false);
-  const [error, setError] = useState("");
+  const { save, isSaving, savedLocally, failed } = useAddToBook(recipeId);
   const saved = isSaved || savedLocally;
-
-  async function save() {
-    setIsSaving(true);
-    setError("");
-    try {
-      await addToBook({ recipeId });
-      setSavedLocally(true);
-      setIsSaving(false);
-    } catch {
-      setError("We couldn’t add this recipe to your Recipe Book. Try again.");
-      setIsSaving(false);
-    }
-  }
 
   return (
     <div>
@@ -62,12 +45,8 @@ export function RecipePreviewActions({
           </a>
         </Button>
       </div>
-      {error && (
-        <p className="mt-3 text-sm font-bold text-red-700" role="alert">
-          {error}
-        </p>
-      )}
-      {savedLocally && <p className="mt-3 text-sm font-bold text-primary" role="status">Added to your Recipe Book.</p>}
+      <LiveRegion role="alert" className="mt-3 text-sm font-bold text-red-700">{failed && "We couldn’t add this recipe to your Recipe Book. Try again."}</LiveRegion>
+      <LiveRegion className="mt-3 text-sm font-bold text-primary">{savedLocally && "Added to your Recipe Book."}</LiveRegion>
       {canEdit && (
         <div className="mt-4 border-t border-border pt-3">
           <RemoveRecipeButton recipeId={recipeId} title={title ?? "This recipe"} owned onRemoved={() => router.replace("/app/recipe-book")} />

@@ -21,6 +21,7 @@ export default convexAuthNextjsProxy(async (request, { isAuthenticated }) => {
 
 export const config = {
   // `/auth/*` is excluded: those route handlers manage the session cookies
-  // themselves.
-  matcher: ["/((?!auth/|_next/static|_next/image|favicon.ico|.*\\..*).*)"],
+  // themselves. Paths with a dot are skipped as static files, except under
+  // `/app`, which must always be protected.
+  matcher: ["/app/:path*", "/((?!auth/|_next/static|_next/image|favicon.ico|.*\\..*).*)"],
 };

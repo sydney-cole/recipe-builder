@@ -1,40 +1,35 @@
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { api } from "@/convex/_generated/api";
+import { DATE_KEY } from "@/convex/lib/mealPlan";
+import { addDays, type MealSlot } from "@/convex/lib/mealPlanGrocery";
 
 export type MealPlanEntry = FunctionReturnType<typeof api.mealPlans.listRange>[number];
 
-export const MEAL_SLOTS = [
+export const MEAL_SLOTS: ReadonlyArray<{ id: MealSlot; label: string }> = [
   { id: "breakfast", label: "Breakfast" },
   { id: "lunch", label: "Lunch" },
   { id: "dinner", label: "Dinner" },
-] as const;
+];
 
-export { isQuickPick, QUICK_PICKS } from "@/convex/lib/mealPlanGrocery";
-
-export type MealSlot = (typeof MEAL_SLOTS)[number]["id"];
+export { addDays, isQuickPick, MAX_SERVINGS, QUICK_PICKS, type MealSlot } from "@/convex/lib/mealPlanGrocery";
 
 const WEEK_STARTS_ON = 0;
 
+// Date keys are calendar days, not instants, so they are read and formatted
+// in UTC; only "today" comes from the local clock.
 function fromDateKey(dateKey: string) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  return new Date(year, month - 1, day);
+  return new Date(`${dateKey}T00:00:00Z`);
 }
 
 export function toDateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-export function addDays(dateKey: string, days: number) {
-  const date = fromDateKey(dateKey);
-  date.setDate(date.getDate() + days);
-  return toDateKey(date);
+  return `${String(date.getFullYear()).padStart(4, "0")}-${month}-${day}`;
 }
 
 export function startOfWeek(dateKey: string) {
-  const daysIntoWeek = (fromDateKey(dateKey).getDay() - WEEK_STARTS_ON + 7) % 7;
+  const daysIntoWeek = (fromDateKey(dateKey).getUTCDay() - WEEK_STARTS_ON + 7) % 7;
   return addDays(dateKey, -daysIntoWeek);
 }
 
@@ -43,7 +38,7 @@ export function weekDays(weekStart: string) {
 }
 
 export function formatDay(dateKey: string, options: Intl.DateTimeFormatOptions) {
-  return fromDateKey(dateKey).toLocaleDateString("en-US", options);
+  return fromDateKey(dateKey).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
 }
 
 export function formatWeekRange(weekStart: string) {
@@ -58,8 +53,6 @@ export function slotLabel(slot: MealSlot) {
 export function plannedServings(entry: MealPlanEntry) {
   return entry.servings ?? entry.recipe?.servings;
 }
-
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function weekFromParam(value: string | string[] | null | undefined) {
   return typeof value === "string" && DATE_KEY.test(value) ? startOfWeek(value) : null;
@@ -77,6 +70,13 @@ export function mealPlanBackLink(mealPlanWeek: string | string[] | undefined) {
 
 export function mealPlanErrorMessage(error: unknown, fallback: string) {
   return error instanceof ConvexError && typeof error.data === "string" ? error.data : fallback;
+}
+
+export function groceryEntries(entries: MealPlanEntry[]) {
+  return {
+    cooking: entries.filter((entry) => entry.recipe !== null && !entry.isLeftovers),
+    extras: entries.filter((entry) => entry.recipe === null && entry.groceryItems.length > 0),
+  };
 }
 
 export function parseGroceryItems(text: string) {

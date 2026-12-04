@@ -74,10 +74,8 @@ describe("RecipeCard", () => {
     );
     fireEvent.error(image as HTMLImageElement);
     expect(container.querySelector(".food-art-image")).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Dinner" })).toHaveClass(
-      "food-art",
-      "garden",
-    );
+    expect(container.querySelector(".food-art")).toHaveClass("garden");
+    expect(container.querySelector(".food-art")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("does not invent time or serving metadata when the source omitted it", () => {

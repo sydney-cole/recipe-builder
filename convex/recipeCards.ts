@@ -5,6 +5,8 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { requireUser } from "./lib/auth";
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES } from "./lib/images";
+import { deleteImageIfUnused } from "./lib/recipeDeletion";
 import { normalizeIngredientName } from "./lib/ingredientName";
 import { ingredientCatalogEntry, insertUserRecipe } from "./lib/userRecipes";
 import { queueRecipeSource, startRecipeIngestion, type StartIngestion } from "./recipeIngestion";
@@ -17,14 +19,6 @@ const instructionValidator = v.object({
 
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 100;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set([
-  "image/avif",
-  "image/gif",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-]);
 
 const nullableString = v.union(v.string(), v.null());
 const nullableNumber = v.union(v.number(), v.null());
@@ -361,7 +355,7 @@ export const addIngredient = mutation({
     }
     const currentIngredients = await ctx.db
       .query("recipeIngredients")
-      .withIndex("by_recipe", (q) => q.eq("recipeId", args.recipeId))
+      .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", args.recipeId))
       .take(200);
     if (currentIngredients.length >= 200) {
       throw new Error("A recipe can contain at most 200 ingredients");
@@ -607,7 +601,7 @@ export const fillFromImport = mutation({
 
     const current = await ctx.db
       .query("recipeIngredients")
-      .withIndex("by_recipe", (q) => q.eq("recipeId", target._id))
+      .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", target._id))
       .take(FILL_INGREDIENT_LIMIT + 1);
     if (!args.replaceExisting && (current.length > 0 || target.instructions.length > 0)) {
       throw new Error("This recipe already has ingredients or instructions");
@@ -658,6 +652,10 @@ export const fillFromImport = mutation({
     if (target.keywords.length === 0) patch.keywords = source.keywords;
     if (source.nutrition !== undefined) patch.nutrition = source.nutrition;
     await ctx.db.patch(target._id, patch);
+    const replacedImage = "imageStorageId" in patch ? target.imageStorageId : undefined;
+    if (replacedImage !== undefined && replacedImage !== patch.imageStorageId) {
+      await deleteImageIfUnused(ctx, replacedImage);
+    }
 
     // The draft only existed to preview this import; one the user chose to
     // keep in their book stays.

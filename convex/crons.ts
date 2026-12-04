@@ -10,4 +10,11 @@ crons.daily(
   {},
 );
 
+crons.daily(
+  "purge expired caches and removed recipes",
+  { hourUTC: 9, minuteUTC: 30 },
+  internal.cleanup.runDailyCleanup,
+  {},
+);
+
 export default crons;

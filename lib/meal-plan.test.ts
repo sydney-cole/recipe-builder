@@ -1,8 +1,13 @@
 import { ConvexError } from "convex/values";
 import { describe, expect, it } from "vitest";
-import { addDays, formatWeekRange, mealPlanBackLink, mealPlanErrorMessage, startOfWeek, toDateKey, weekDays } from "./meal-plan";
+import { addDays, formatWeekRange, mealPlanBackLink, mealPlanErrorMessage, startOfWeek, toDateKey, weekDays, weekFromParam } from "./meal-plan";
 
 describe("meal plan dates", () => {
+  it("keeps years before 100 instead of mapping them to the 1900s", () => {
+    expect(weekFromParam("0026-01-07")).toMatch(/^0026-01-0\d$/);
+    expect(addDays("0026-12-31", 1)).toBe("0027-01-01");
+  });
+
   it("formats a local date without shifting the day", () => {
     expect(toDateKey(new Date(2026, 10, 20, 23, 59))).toBe("2026-11-20");
     expect(toDateKey(new Date(2026, 0, 5, 0, 0))).toBe("2026-01-05");

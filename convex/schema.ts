@@ -2,7 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { recipeExtractionValidator } from "./lib/recipeAgentTypes";
 
-const importStatus = v.union(
+export const importStatus = v.union(
   v.literal("queued"),
   v.literal("scraping"),
   v.literal("scraped"),
@@ -13,7 +13,7 @@ const importStatus = v.union(
   v.literal("failed"),
 );
 
-const groceryListStatus = v.union(
+export const groceryListStatus = v.union(
   v.literal("active"),
   v.literal("completed"),
   v.literal("archived"),
@@ -46,6 +46,8 @@ export default defineSchema({
         v.literal("recipeImports"),
         v.literal("mealPlanEntries"),
         v.literal("groceryLists"),
+        v.literal("agentThreads"),
+        v.literal("searchRequests"),
       ),
     ),
     // Kept temporarily so existing profiles written by the retired settings
@@ -124,12 +126,8 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_normalized_url", ["normalizedUrl"])
-    .index("by_status", ["status"])
     .index("by_requester", ["requestedBy"])
-    .index("by_requester_and_normalized_url", ["requestedBy", "normalizedUrl"])
-    .index("by_source_event", ["sourceEventId"])
-    .index("by_requester_and_status", ["requestedBy", "status"]),
+    .index("by_requester_and_normalized_url", ["requestedBy", "normalizedUrl"]),
 
   // Bounded source evidence produced by the recipe page scraper. This is
   // intentionally kept separate from `recipes`: the extraction agent consumes
@@ -152,8 +150,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_import", ["importId"])
-    .index("by_normalized_url", ["normalizedUrl"]),
+    .index("by_import", ["importId"]),
 
   // Model output keyed by page URL, shared across users so a page another
   // user already imported does not pay for a second model call. It holds the
@@ -210,14 +207,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_normalized_source_url", ["normalizedSourceUrl"])
-    .index("by_public", ["isPublic"])
-    .index("by_public_and_deleted_at", ["isPublic", "deletedAt"])
     .index("by_image_storage_id_and_deleted_at", ["imageStorageId", "deletedAt"])
-    .index("by_import", ["importId"])
-    .searchIndex("search_recipes", {
-      searchField: "title",
-      filterFields: ["sourceSite"],
-    }),
+    .index("by_deleted_at", ["deletedAt"]),
 
   // A normalized ingredient catalog used to recognize equivalent ingredients
   // across recipes (for example, "scallions" and "green onions").
@@ -228,10 +219,7 @@ export default defineSchema({
     defaultUnit: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
-  })
-    .index("by_normalized_name", ["normalizedName"])
-    .index("by_category", ["category"])
-    .searchIndex("search_ingredients", { searchField: "name" }),
+  }).index("by_normalized_name", ["normalizedName"]),
 
   // Parsed recipe lines. `originalText` preserves what the source displayed;
   // the structured fields power scaling, matching, and grocery aggregation.
@@ -249,10 +237,7 @@ export default defineSchema({
     preparation: v.optional(v.string()),
     notes: v.optional(v.string()),
     isOptional: v.boolean(),
-  })
-    .index("by_recipe", ["recipeId"])
-    .index("by_recipe_and_position", ["recipeId", "position"])
-    .index("by_ingredient", ["ingredientId"]),
+  }).index("by_recipe_and_position", ["recipeId", "position"]),
 
   // The many-to-many relationship between users and canonical recipes.
   savedRecipes: defineTable({
@@ -265,9 +250,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_user", ["userId"])
-    .index("by_recipe", ["recipeId"])
-    .index("by_user_and_recipe", ["userId", "recipeId"])
-    .index("by_user_and_favorite", ["userId", "isFavorite"]),
+    .index("by_user_and_recipe", ["userId", "recipeId"]),
 
   groceryLists: defineTable({
     userId: v.id("users"),
@@ -286,7 +269,6 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_and_meal_plan_start", ["userId", "mealPlanStartDate"])
-    .index("by_user_and_status", ["userId", "status"])
     .index("by_user_and_client_request", ["userId", "clientRequestId"])
     .index("by_user_and_source_recipe", ["userId", "sourceRecipeId"]),
 
@@ -314,8 +296,6 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_list", ["listId"])
-    .index("by_list_and_checked", ["listId", "isChecked"])
-    .index("by_list_and_ingredient", ["listId", "ingredientId"])
     .index("by_list_and_order", ["listId", "sortOrder"]),
 
   groceryListItemSources: defineTable({
@@ -330,7 +310,6 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_grocery_list_item", ["groceryListItemId"])
-    .index("by_recipe", ["recipeId"])
     .index("by_recipe_ingredient", ["recipeIngredientId"]),
 
   // One planned meal. `date` is the user's local calendar day as YYYY-MM-DD.
@@ -353,6 +332,11 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_user_and_date", ["userId", "date"]),
+
+  // One row per uncached recipe search, kept only for the rate-limit window.
+  searchRequests: defineTable({
+    userId: v.id("users"),
+  }).index("by_user", ["userId"]),
 
   recipeSearchCache: defineTable({
     normalizedQuery: v.string(),

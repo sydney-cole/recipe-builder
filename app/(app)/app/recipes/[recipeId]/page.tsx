@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { fetchQuery } from "convex/nextjs";
 import { ArrowLeft, Clock3, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,12 +7,13 @@ import { RecipePreviewActions } from "@/components/recipes/recipe-preview-action
 import { RecipeIngredients } from "@/components/recipes/recipe-ingredients";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api } from "@/convex/_generated/api";
-import { convexAuthNextjsAccessToken } from "@/lib/convex-auth";
+import { fetchRecipe, recipeMetadata } from "@/lib/recipe-page";
 import { mealPlanBackLink } from "@/lib/meal-plan";
-import { recipeArt } from "@/lib/data/recipe-view";
+import { recipeArt, recipeTotalMinutes } from "@/lib/data/recipe-view";
 
-export const metadata: Metadata = { title: "Recipe preview" };
+export async function generateMetadata({ params }: { params: Promise<{ recipeId: string }> }): Promise<Metadata> {
+  return recipeMetadata((await params).recipeId, "Recipe preview");
+}
 
 export default async function RecipePreviewPage({
   params,
@@ -24,15 +24,11 @@ export default async function RecipePreviewPage({
 }) {
   const { recipeId } = await params;
   const back = mealPlanBackLink((await searchParams).mealPlanWeek) ?? { href: "/app", label: "Return home" };
-  const token = await convexAuthNextjsAccessToken();
-  const data = await fetchQuery(api.recipes.get, { recipeId }, { token: token ?? undefined });
+  const data = await fetchRecipe(recipeId);
   if (data === null) notFound();
 
   const { recipe, ingredients, saved } = data;
-  const totalMinutes =
-    recipe.totalTimeMinutes ??
-    (recipe.prepTimeMinutes ?? 0) + (recipe.cookTimeMinutes ?? 0);
-  const servings = recipe.servings ?? 0;
+  const totalMinutes = recipeTotalMinutes(recipe);
   const tags = recipe.categories.length > 0 ? recipe.categories : recipe.cuisines;
 
   return (
@@ -48,6 +44,7 @@ export default async function RecipePreviewPage({
           variant={recipeArt(recipe.title)}
           label={tags[0] ?? "Recipe"}
           imageUrl={recipe.imageUrl}
+          alt={recipe.title}
         />
         <div className="p-6 sm:p-8">
           <div className="cluster">
@@ -64,12 +61,16 @@ export default async function RecipePreviewPage({
             </p>
           )}
           <div className="mt-6 cluster text-sm font-bold text-muted-foreground">
-            <span>
-              <Clock3 className="inline" size={17} /> {totalMinutes} min
-            </span>
-            <span>
-              <Users className="inline" size={17} /> {servings || "—"} servings
-            </span>
+            {totalMinutes !== undefined && (
+              <span>
+                <Clock3 className="inline" size={17} /> {totalMinutes} min
+              </span>
+            )}
+            {recipe.servings !== undefined && (
+              <span>
+                <Users className="inline" size={17} /> {recipe.servings} servings
+              </span>
+            )}
           </div>
           <div className="mt-7">
             <RecipePreviewActions recipeId={recipe._id} isSaved={saved !== null} sourceUrl={recipe.sourceUrl} title={recipe.title} canEdit={data.canEdit} />
@@ -78,7 +79,7 @@ export default async function RecipePreviewPage({
       </div>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[.85fr_1.15fr]">
-        <RecipeIngredients ingredients={ingredients} initialServings={servings || 1} />
+        <RecipeIngredients ingredients={ingredients} initialServings={recipe.servings} />
         <section>
           <h2 className="section-heading">Instructions</h2>
           <p className="section-copy mb-4">Review the recipe before deciding where to keep it.</p>

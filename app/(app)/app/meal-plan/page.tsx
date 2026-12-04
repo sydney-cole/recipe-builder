@@ -12,7 +12,7 @@ import { WeekGrid } from "@/components/meal-plan/week-grid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/convex/_generated/api";
-import { addDays, formatWeekRange, startOfWeek, toDateKey, weekDays, weekFromParam } from "@/lib/meal-plan";
+import { addDays, formatWeekRange, groceryEntries, startOfWeek, toDateKey, weekDays, weekFromParam } from "@/lib/meal-plan";
 
 const subscribeToNothing = () => () => {};
 
@@ -43,9 +43,8 @@ export default function MealPlanPage() {
     api.mealPlanGrocery.forWeek,
     weekStart === null ? "skip" : { startDate: weekStart },
   ) ?? null;
-  const hasGroceries = (entries ?? []).some((entry) =>
-    entry.recipe === null ? entry.groceryItems.length > 0 : !entry.isLeftovers,
-  );
+  const { cooking, extras } = groceryEntries(entries ?? []);
+  const hasGroceries = cooking.length > 0 || extras.length > 0;
 
   return (
     <div className="page-container">

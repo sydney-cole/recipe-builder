@@ -1,12 +1,13 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  internalMutation,
   mutation,
   query,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { groceryCategory } from "./lib/groceryCategory";
 import {
   canonicalIngredientName,
   combinedNotes,
@@ -19,26 +20,31 @@ import {
   scaledIngredient,
   validQuantity,
 } from "./lib/groceryMerge";
+import {
+  catalogCategory,
+  MAX_LIST_ITEMS,
+  sourceRecipeIdsOf,
+  validListName,
+} from "./lib/groceryLists";
 import { parseManualIngredient } from "./lib/manualIngredient";
 import { requireUser } from "./lib/auth";
 import { canAccessRecipe } from "./lib/recipeAccess";
+import { groceryListStatus } from "./schema";
 
-const groceryListStatus = v.union(
-  v.literal("active"),
-  v.literal("completed"),
-  v.literal("archived"),
-);
+
 const nullableString = v.union(v.string(), v.null());
 const nullableNumber = v.union(v.number(), v.null());
+// For an existing item (itemId set), an omitted field is left as stored and
+// null clears it, so a save never overwrites what this client did not change.
 const saveItem = v.object({
   itemId: v.optional(v.id("groceryListItems")),
-  name: v.string(),
+  name: v.optional(v.string()),
   quantityText: v.optional(nullableString),
   unit: v.optional(nullableString),
   category: v.optional(nullableString),
   notes: v.optional(nullableString),
-  isChecked: v.boolean(),
-  sortOrder: v.number(),
+  isChecked: v.optional(v.boolean()),
+  sortOrder: v.optional(v.number()),
 });
 const groceryListValidator = v.object({
   _id: v.id("groceryLists"),
@@ -86,8 +92,6 @@ const TEXT_FIELDS = {
 } as const;
 type TextField = keyof typeof TEXT_FIELDS;
 
-const MAX_LIST_ITEMS = 500;
-
 function optionalTextField(field: TextField, value: string | null | undefined) {
   if (value === null || value === undefined) return undefined;
   const trimmed = value.trim();
@@ -106,14 +110,6 @@ function optionalTextFields(values: Partial<Record<TextField, string | null>>) {
     category: optionalTextField("category", values.category),
     notes: optionalTextField("notes", values.notes),
   };
-}
-
-export function validListName(value: string) {
-  const name = value.trim();
-  if (name.length === 0 || name.length > 200) {
-    throw new Error("List name must be between 1 and 200 characters");
-  }
-  return name;
 }
 
 function validItemName(value: string) {
@@ -145,14 +141,6 @@ function validatedServingsMultiplier(value: number | undefined) {
     throw new Error("Servings multiplier must be between 0.01 and 100");
   }
   return value;
-}
-
-export async function catalogCategory(
-  ctx: QueryCtx | MutationCtx,
-  ingredientId: Id<"ingredients"> | undefined,
-) {
-  if (ingredientId === undefined) return undefined;
-  return groceryCategory((await ctx.db.get(ingredientId))?.category);
 }
 
 type GroceryIngredient = ReturnType<typeof groceryIngredient>;
@@ -216,27 +204,39 @@ async function requiredRecipeIngredients(
     .map((ingredient) => scaledIngredient(ingredient, multiplier));
 }
 
-export function sourceRecipeIdsOf(lists: Doc<"groceryLists">[], ...extra: Id<"recipes">[]) {
-  return [...new Set([
-    ...lists.flatMap((list) => [
-      ...(list.sourceRecipeIds ?? []),
-      ...(list.sourceRecipeId === undefined ? [] : [list.sourceRecipeId]),
-    ]),
-    ...extra,
-  ])].slice(0, 500);
-}
-
 export async function deleteItemWithSources(
   ctx: MutationCtx,
   itemId: Id<"groceryListItems">,
 ) {
-  const sources = await ctx.db
-    .query("groceryListItemSources")
-    .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", itemId))
-    .take(100);
-  for (const source of sources) await ctx.db.delete(source._id);
+  for (;;) {
+    const sources = await ctx.db
+      .query("groceryListItemSources")
+      .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", itemId))
+      .take(100);
+    for (const source of sources) await ctx.db.delete(source._id);
+    if (sources.length < 100) break;
+  }
   await ctx.db.delete(itemId);
 }
+
+const LEFTOVER_ITEM_BATCH_SIZE = 100;
+
+/** Deletes the items of an already deleted list that its deletion did not reach. */
+export const deleteLeftoverItems = internalMutation({
+  args: { listId: v.id("groceryLists") },
+  returns: v.null(),
+  handler: async (ctx, { listId }) => {
+    const items = await ctx.db
+      .query("groceryListItems")
+      .withIndex("by_list", (q) => q.eq("listId", listId))
+      .take(LEFTOVER_ITEM_BATCH_SIZE);
+    for (const item of items) await deleteItemWithSources(ctx, item._id);
+    if (items.length === LEFTOVER_ITEM_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.groceryLists.deleteLeftoverItems, { listId });
+    }
+    return null;
+  },
+});
 
 async function deleteListWithItems(
   ctx: MutationCtx,
@@ -258,6 +258,15 @@ async function deleteListWithItems(
     }
   }
   await ctx.db.delete(list._id);
+  // Callers pass the items they loaded, at most `MAX_LIST_ITEMS`, but a list
+  // can grow past that, so the rest are deleted in the background.
+  const leftover = await ctx.db
+    .query("groceryListItems")
+    .withIndex("by_list", (q) => q.eq("listId", list._id))
+    .first();
+  if (leftover !== null) {
+    await ctx.scheduler.runAfter(0, internal.groceryLists.deleteLeftoverItems, { listId: list._id });
+  }
 }
 
 async function requireOwnedList(
@@ -378,7 +387,7 @@ export const itemProgress = query({
 });
 
 export const get = query({
-  args: { listId: v.id("groceryLists") },
+  args: { listId: v.string() },
   returns: v.union(
     v.null(),
     v.object({
@@ -390,8 +399,10 @@ export const get = query({
       })),
     }),
   ),
-  handler: async (ctx, { listId }) => {
+  handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
+    const listId = ctx.db.normalizeId("groceryLists", args.listId);
+    if (listId === null) return null;
     const list = await ctx.db.get(listId);
     if (list === null || list.userId !== userId) return null;
     const items = await ctx.db
@@ -449,49 +460,6 @@ export const get = query({
       });
     });
     return { list, items: visibleItems, itemSources };
-  },
-});
-
-export const summary = query({
-  args: { listId: v.id("groceryLists") },
-  returns: v.union(v.null(), v.object({ isComplete: v.boolean() })),
-  handler: async (ctx, { listId }) => {
-    const userId = await requireUser(ctx);
-    const list = await ctx.db.get(listId);
-    if (list === null || list.userId !== userId) return null;
-
-    const [firstItem, firstRemainingItem] = await Promise.all([
-      ctx.db
-        .query("groceryListItems")
-        .withIndex("by_list", (q) => q.eq("listId", listId))
-        .first(),
-      ctx.db
-        .query("groceryListItems")
-        .withIndex("by_list_and_checked", (q) =>
-          q.eq("listId", listId).eq("isChecked", false),
-        )
-        .first(),
-    ]);
-
-    return {
-      isComplete: firstItem !== null && firstRemainingItem === null,
-    };
-  },
-});
-
-export const create = mutation({
-  args: { name: v.string() },
-  returns: v.id("groceryLists"),
-  handler: async (ctx, { name }) => {
-    const userId = await requireUser(ctx);
-    const now = Date.now();
-    return await ctx.db.insert("groceryLists", {
-      userId,
-      name: validListName(name),
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    });
   },
 });
 
@@ -619,38 +587,58 @@ export const save = mutation({
     const existingById = new Map(existingItems.map((item) => [item._id, item]));
     const retainedIds = new Set<Id<"groceryListItems">>();
     const now = Date.now();
+    let nextSortOrder =
+      existingItems.reduce((maximum, item) => Math.max(maximum, item.sortOrder), 0) + 1;
 
     for (const item of args.items) {
-      const itemName = validItemName(item.name);
-      const sortOrder = validatedSortOrder(item.sortOrder);
-      const patch = {
-        name: itemName,
-        normalizedName: itemName,
-        quantity: undefined,
-        ...optionalTextFields(item),
-        isChecked: item.isChecked,
-        sortOrder,
-        updatedAt: now,
-      };
-
       if (item.itemId !== undefined) {
         const existingItem = existingById.get(item.itemId);
         if (existingItem === undefined) {
           throw new Error("Grocery item does not belong to this list");
         }
         retainedIds.add(item.itemId);
-        await ctx.db.patch(item.itemId, {
-          ...patch,
-          ingredientId:
-            existingItem.normalizedName === patch.normalizedName
-              ? existingItem.ingredientId
-              : undefined,
-        });
+        const patch: Partial<Doc<"groceryListItems">> = {};
+        if (item.name !== undefined) {
+          const itemName = validItemName(item.name);
+          patch.name = itemName;
+          patch.normalizedName = itemName;
+          if (existingItem.normalizedName !== itemName) patch.ingredientId = undefined;
+        }
+        if (item.quantityText !== undefined) {
+          patch.quantityText = optionalTextField("quantityText", item.quantityText);
+          // The numeric amount takes precedence over the text when amounts are
+          // merged, so it must not outlive a hand-edited quantity.
+          patch.quantity = undefined;
+        }
+        for (const field of ["unit", "category", "notes"] as const) {
+          if (item[field] !== undefined) {
+            patch[field] = optionalTextField(field, item[field]);
+          }
+        }
+        if (item.isChecked !== undefined) patch.isChecked = item.isChecked;
+        if (item.sortOrder !== undefined) {
+          patch.sortOrder = validatedSortOrder(item.sortOrder);
+        }
+        if (Object.keys(patch).length > 0) {
+          await ctx.db.patch(item.itemId, { ...patch, updatedAt: now });
+        }
       } else {
+        if (item.name === undefined) {
+          throw new Error("New grocery items need a name");
+        }
+        const itemName = validItemName(item.name);
+        const sortOrder =
+          item.sortOrder === undefined ? nextSortOrder : validatedSortOrder(item.sortOrder);
+        nextSortOrder = Math.max(nextSortOrder, sortOrder + 1);
         await ctx.db.insert("groceryListItems", {
           listId,
-          ...patch,
+          name: itemName,
+          normalizedName: itemName,
+          ...optionalTextFields(item),
+          isChecked: item.isChecked ?? false,
+          sortOrder,
           createdAt: now,
+          updatedAt: now,
         });
       }
     }
@@ -814,67 +802,6 @@ export const combineLists = mutation({
   },
 });
 
-export const updateList = mutation({
-  args: {
-    listId: v.id("groceryLists"),
-    name: v.optional(v.string()),
-    status: v.optional(groceryListStatus),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const userId = await requireUser(ctx);
-    await requireOwnedList(ctx, userId, args.listId);
-    const patch: Partial<Doc<"groceryLists">> = { updatedAt: Date.now() };
-    if (args.name !== undefined) patch.name = validListName(args.name);
-    if (args.status !== undefined) {
-      patch.status = args.status;
-      patch.completedAt = args.status === "completed" ? Date.now() : undefined;
-    }
-    await ctx.db.patch(args.listId, patch);
-    return null;
-  },
-});
-
-export const addItem = mutation({
-  args: {
-    listId: v.id("groceryLists"),
-    name: v.string(),
-    quantity: v.optional(nullableNumber),
-    quantityText: v.optional(nullableString),
-    unit: v.optional(nullableString),
-    category: v.optional(nullableString),
-    notes: v.optional(nullableString),
-  },
-  returns: v.id("groceryListItems"),
-  handler: async (ctx, args) => {
-    const userId = await requireUser(ctx);
-    await requireOwnedList(ctx, userId, args.listId);
-    const name = validItemName(args.name);
-    const currentItems = await ctx.db
-      .query("groceryListItems")
-      .withIndex("by_list_and_order", (q) => q.eq("listId", args.listId))
-      .take(MAX_LIST_ITEMS);
-    if (currentItems.length >= MAX_LIST_ITEMS) {
-      throw new Error("A grocery list can contain at most 500 items");
-    }
-    const now = Date.now();
-    return await ctx.db.insert("groceryListItems", {
-      listId: args.listId,
-      name,
-      normalizedName: name,
-      quantity:
-        args.quantity === null || args.quantity === undefined
-          ? undefined
-          : validQuantity(args.quantity),
-      ...optionalTextFields(args),
-      isChecked: false,
-      sortOrder: (currentItems.at(-1)?.sortOrder ?? 0) + 1,
-      createdAt: now,
-      updatedAt: now,
-    });
-  },
-});
-
 export const updateItem = mutation({
   args: {
     itemId: v.id("groceryListItems"),
@@ -913,17 +840,6 @@ export const updateItem = mutation({
       patch.sortOrder = validatedSortOrder(args.sortOrder);
     }
     await ctx.db.patch(args.itemId, patch);
-    return null;
-  },
-});
-
-export const removeItem = mutation({
-  args: { itemId: v.id("groceryListItems") },
-  returns: v.null(),
-  handler: async (ctx, { itemId }) => {
-    const userId = await requireUser(ctx);
-    await requireOwnedItem(ctx, userId, itemId);
-    await deleteItemWithSources(ctx, itemId);
     return null;
   },
 });

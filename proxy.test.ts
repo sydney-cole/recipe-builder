@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { NextRequest, NextResponse } from "next/server";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { describe, expect, it, vi } from "vitest";
 
 // Run the app's handler directly: the 2.0 wrapper only refreshes cookies
@@ -59,17 +60,22 @@ describe("proxy redirects", () => {
 });
 
 describe("proxy matcher", () => {
-  const matcher = new RegExp(`^${config.matcher[0]}$`);
+  const matches = (url: string) => unstable_doesMiddlewareMatch({ config, url });
 
-  it("excludes the auth route handlers", () => {
-    expect(matcher.test("/auth/signin")).toBe(false);
-    expect(matcher.test("/auth/refresh")).toBe(false);
-    expect(matcher.test("/auth/signout")).toBe(false);
+  it("excludes the auth route handlers and static files", () => {
+    expect(matches("/auth/signin")).toBe(false);
+    expect(matches("/auth/refresh")).toBe(false);
+    expect(matches("/auth/signout")).toBe(false);
+    expect(matches("/logo.svg")).toBe(false);
   });
 
   it("runs on pages, including the link landing pages", () => {
     for (const path of ["/app", "/sign-in", "/validate-email", "/reset-password", "/confirm-email-change"]) {
-      expect(matcher.test(path)).toBe(true);
+      expect(matches(path)).toBe(true);
     }
+  });
+
+  it("protects app paths that contain a dot", () => {
+    expect(matches("/app/recipe-book/x.y")).toBe(true);
   });
 });

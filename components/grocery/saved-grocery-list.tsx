@@ -2,7 +2,6 @@
 
 import { useQuery } from "convex/react";
 import { useMemo, useState } from "react";
-import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { GroceryListEditor } from "@/components/grocery/grocery-list-editor";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,9 +9,7 @@ import { amountEdited } from "@/convex/lib/mealPlanGrocery";
 import type { GroceryItem } from "@/lib/data/types";
 
 export function SavedGroceryList({ listId }: { listId: string }) {
-  const data = useQuery(api.groceryLists.get, {
-    listId: listId as Id<"groceryLists">,
-  });
+  const data = useQuery(api.groceryLists.get, { listId });
 
   const [savedVersion, setSavedVersion] = useState(0);
   const items: GroceryItem[] | undefined = useMemo(

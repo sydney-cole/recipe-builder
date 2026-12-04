@@ -9,4 +9,11 @@ vi.mock("node:dns/promises", () => {
   return { default: { lookup }, lookup };
 });
 
+// Public-host fetches go through undici so they can pin DNS; send them to the
+// global fetch that tests stub.
+vi.mock("undici", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("undici")>()),
+  fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
+}));
+
 afterEach(() => cleanup());

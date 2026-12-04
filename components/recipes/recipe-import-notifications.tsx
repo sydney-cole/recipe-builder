@@ -1,35 +1,32 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { BookOpen, CheckCircle2, LoaderCircle, PencilLine, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { canRetryImport } from "@/convex/lib/importAttempts";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { RECIPE_IMPORT_STARTED_EVENT } from "@/lib/recipe-import-events";
 import { recipeImportFailureMessage } from "@/lib/recipe-import-errors";
 import { ManualRecipeDialog } from "./manual-recipe-dialog";
 import { RecipePreviewModal } from "./recipe-preview-modal";
+import { useRetryImport } from "./use-retry-import";
 
 type ImportStartedEvent = CustomEvent<{ importId: string }>;
 
+function isFinished(status: Doc<"recipeImports">["status"]) {
+  return status === "completed" || status === "needs_review" || status === "failed";
+}
+
 export function RecipeImportNotifications() {
   const imports = useQuery(api.email.recentImports);
-  const retryImport = useMutation(api.recipeIngestion.retryImport);
-  const [retryFailedId, setRetryFailedId] = useState<string | null>(null);
-
-  async function retry(importId: Id<"recipeImports">) {
-    setRetryFailedId(null);
-    try {
-      await retryImport({ importId });
-    } catch {
-      setRetryFailedId(importId);
-    }
-  }
+  const { retry, isRetrying, retryFailed } = useRetryImport();
   const [trackedIds, setTrackedIds] = useState<string[]>([]);
   const [previewRecipeId, setPreviewRecipeId] = useState<Id<"recipes"> | null>(null);
   const [manualImportId, setManualImportId] = useState<string | null>(null);
-  const seenIds = useRef<Set<string> | null>(null);
+  const seenIds = useRef(new Set<string>());
+  const finishedBeforeMount = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     function track(event: Event) {
@@ -42,30 +39,22 @@ export function RecipeImportNotifications() {
 
   useEffect(() => {
     if (imports === undefined) return;
-    if (seenIds.current === null) {
-      seenIds.current = new Set(imports.map((item) => item._id));
-      const activeIds = imports
-        .filter((item) => !["completed", "needs_review", "failed"].includes(item.status))
+    finishedBeforeMount.current ??= new Set(
+      imports.filter((item) => isFinished(item.status)).map((item) => item._id),
+    );
+    const skip = finishedBeforeMount.current;
+    // Seen ids are recorded inside the timeout so a cancelled run never marks
+    // an import as seen without also tracking it.
+    const timeout = window.setTimeout(() => {
+      const newIds = imports
+        .filter((item) => !seenIds.current.has(item._id) && !skip.has(item._id))
         .map((item) => item._id);
-      if (activeIds.length > 0) {
-        const timeout = window.setTimeout(() => {
-          setTrackedIds((current) => [...new Set([...current, ...activeIds])]);
-        }, 0);
-        return () => window.clearTimeout(timeout);
-      }
-      return;
-    }
-
-    const newIds = imports
-      .filter((item) => !seenIds.current!.has(item._id))
-      .map((item) => item._id);
-    for (const item of imports) seenIds.current.add(item._id);
-    if (newIds.length > 0) {
-      const timeout = window.setTimeout(() => {
+      for (const item of imports) seenIds.current.add(item._id);
+      if (newIds.length > 0) {
         setTrackedIds((current) => [...new Set([...current, ...newIds])]);
-      }, 0);
-      return () => window.clearTimeout(timeout);
-    }
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
   }, [imports]);
 
   const trackedCandidates = trackedIds
@@ -77,9 +66,7 @@ export function RecipeImportNotifications() {
     groupedCandidates.set(key, [...(groupedCandidates.get(key) ?? []), item]);
   }
   const trackedImportGroups = [...groupedCandidates.entries()].flatMap(([key, group]) => {
-    const active = group.find((item) =>
-      !["completed", "needs_review", "failed"].includes(item.status),
-    );
+    const active = group.find((item) => !isFinished(item.status));
     if (active) return [{ key, item: active, ids: group.map((item) => item._id) }];
 
     // One forwarded email is one user-visible job. If any URL from that email
@@ -102,14 +89,15 @@ export function RecipeImportNotifications() {
           const failed = recipeImport.status === "failed";
           const completed = recipeImport.status === "completed" || recipeImport.status === "needs_review";
           return (
-            <div className="rounded-xl border border-border bg-white p-4 shadow-2xl" key={key} role={failed ? "alert" : "status"}>
+            <div className="rounded-xl border border-border bg-white p-4 shadow-2xl" key={key}>
               <div className="flex items-start gap-3">
                 {failed ? <TriangleAlert className="mt-0.5 shrink-0 text-red-600" size={20} /> : completed ? <CheckCircle2 className="mt-0.5 shrink-0 text-primary" size={20} /> : <LoaderCircle className="mt-0.5 shrink-0 animate-spin text-primary" size={20} />}
                 <div className="min-w-0 flex-1">
                   <p className="font-extrabold">{failed ? "Recipe import failed" : completed ? "Your recipe is ready" : "Creating your recipe card"}</p>
                   <p className="mt-1 text-sm leading-5 text-muted-foreground">{failed ? recipeImportFailureMessage(recipeImport.errorMessage) : completed ? "Review the recipe card, then save it when it looks right." : "We’re processing the source. You can keep using PerfectPlate while it finishes."}</p>
-                  {failed && <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" onClick={() => void retry(recipeImport._id)}><RotateCcw size={16} />Try again</Button><Button size="sm" variant="secondary" onClick={() => setManualImportId(recipeImport._id)}><PencilLine size={16} />Add manually</Button></div>}
-                  {failed && retryFailedId === recipeImport._id && <p className="mt-2 text-xs font-bold text-red-700">This link can’t be retried again. Add the recipe manually instead.</p>}
+                  {failed && <div className="mt-3 flex flex-wrap gap-2">{canRetryImport(recipeImport) && <Button size="sm" disabled={isRetrying(recipeImport._id)} onClick={() => void retry(recipeImport._id)}><RotateCcw size={16} />{isRetrying(recipeImport._id) ? "Retrying…" : "Try again"}</Button>}<Button size="sm" variant="secondary" onClick={() => setManualImportId(recipeImport._id)}><PencilLine size={16} />Add manually</Button></div>}
+                  {failed && !canRetryImport(recipeImport) && <p className="mt-2 text-xs font-bold text-red-700">This link can’t be retried again. Add the recipe manually instead.</p>}
+                  {failed && retryFailed(recipeImport._id) && <p className="mt-2 text-xs font-bold text-red-700">Couldn’t retry this import. Try again.</p>}
                   {completed && recipeImport.recipeId && <Button className="mt-3" size="sm" onClick={() => { setPreviewRecipeId(recipeImport.recipeId!); setTrackedIds((current) => current.filter((id) => !ids.includes(id as Id<"recipeImports">))); }}><BookOpen size={16} />View recipe</Button>}
                 </div>
                 <button className="grid size-7 shrink-0 place-items-center rounded-md hover:bg-surface-subtle" onClick={() => setTrackedIds((current) => current.filter((id) => !ids.includes(id as Id<"recipeImports">)))} aria-label="Dismiss recipe notification"><X size={16} /></button>

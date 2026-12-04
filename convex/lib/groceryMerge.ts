@@ -64,7 +64,7 @@ function unitFamily(ingredientName: string, unit?: string) {
   return unitConversions[normalized]?.family ?? normalized;
 }
 
-export function convertQuantity(
+function convertQuantity(
   quantity: number,
   ingredientName: string,
   fromUnit?: string,
@@ -82,7 +82,7 @@ export function convertQuantity(
   return quantity * fromConversion.factor / toConversion.factor;
 }
 
-export function formattedQuantity(value: number) {
+function formattedQuantity(value: number) {
   return Number(value.toFixed(4)).toString();
 }
 

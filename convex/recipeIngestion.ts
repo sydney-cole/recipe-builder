@@ -3,15 +3,15 @@ import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
-  internalAction,
   internalMutation,
-  internalQuery,
   mutation,
   type MutationCtx,
 } from "./_generated/server";
-import type { RecipeScrapePayload } from "./lib/recipeScrape";
+import { scrapeResult } from "./lib/recipeScrape";
 import { normalizeRecipeUrl } from "./lib/urls";
 import { requireUser } from "./lib/auth";
+import { MAX_IMPORT_ATTEMPTS } from "./lib/importAttempts";
+import { assertImportAllowed } from "./lib/rateLimits";
 
 export const recipeIngestionWorkflow = new WorkflowManager(
   components.workflow,
@@ -27,19 +27,6 @@ export const recipeIngestionWorkflow = new WorkflowManager(
     },
   },
 );
-
-const scrapeResult = v.object({
-  markdown: v.string(),
-  recipeJsonLd: v.optional(v.string()),
-  imageSourceUrl: v.optional(v.string()),
-  pageTitle: v.optional(v.string()),
-  pageDescription: v.optional(v.string()),
-  pageLanguage: v.optional(v.string()),
-  canonicalUrl: v.optional(v.string()),
-  contentType: v.optional(v.string()),
-  statusCode: v.optional(v.number()),
-  truncated: v.boolean(),
-});
 
 const workflowResult = v.union(
   v.object({ kind: v.literal("success"), returnValue: v.any() }),
@@ -79,7 +66,6 @@ export type StartIngestion = (
   importId: Id<"recipeImports">,
 ) => Promise<string>;
 
-const MAX_IMPORT_ATTEMPTS = 5;
 
 // Extraction already read the page and found no recipe; running the model on
 // the same page again would spend credits for the same answer.
@@ -159,6 +145,7 @@ export async function queueRecipeSource(
     return { importId: existing._id, queued: false };
   }
 
+  await assertImportAllowed(ctx, args.userId);
   const now = Date.now();
   const importId = await ctx.db.insert("recipeImports", {
     requestedBy: args.userId,
@@ -198,25 +185,6 @@ export const retryImport = mutation({
   },
 });
 
-export const queueAgentDiscoveredUrl = internalMutation({
-  args: {
-    userId: v.id("users"),
-    sourceUrl: v.string(),
-    sourceQuery: v.string(),
-  },
-  returns: v.id("recipeImports"),
-  handler: async (ctx, args) => {
-    if ((await ctx.db.get(args.userId)) === null) {
-      throw new Error("User was not found");
-    }
-    const queued = await queueRecipeSource(ctx, {
-      ...args,
-      sourceKind: "agent_discovery",
-    });
-    return queued.importId;
-  },
-});
-
 export const queueDiscoveredUrl = mutation({
   args: {
     sourceUrl: v.string(),
@@ -245,19 +213,12 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
   args: { importId: v.id("recipeImports") },
   returns: v.id("recipes"),
   handler: async (step, { importId }): Promise<Id<"recipes">> => {
-    await step.runMutation(internal.recipeIngestion.markScraping, { importId });
-    const scrape = await step.runAction(internal.recipeIngestion.scrapeRecipePage, {
-      importId,
-    });
+    const { url } = await step.runMutation(internal.recipeIngestion.markScraping, { importId });
+    const scrape = await step.runAction(internal.recipeWebScrape.scrapePage, { url });
     await step.runMutation(internal.recipeIngestion.persistScrape, {
       importId,
       scrape,
     });
-    const imageStorageId = scrape.imageSourceUrl
-      ? await step.runAction(internal.recipeImages.storeFromUrl, {
-          url: scrape.imageSourceUrl,
-        })
-      : null;
     const processing = await step.runMutation(
       internal.recipeAgentData.ensureProcessingThread,
       { importId },
@@ -273,6 +234,15 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
       },
       { retry: { maxAttempts: 2, initialBackoffMs: 2_000, base: 2 } },
     );
+    // An incomplete extraction fails the import below, so its image would
+    // only be stored to be thrown away.
+    const complete =
+      generated.extraction.ingredients.length > 0 && generated.extraction.instructions.length > 0;
+    const imageStorageId = scrape.imageSourceUrl && complete
+      ? await step.runAction(internal.recipeImages.storeFromUrl, {
+          url: scrape.imageSourceUrl,
+        })
+      : null;
     const persisted = await step.runMutation(
       internal.recipeAgentData.persistGeneratedRecipe,
       {
@@ -286,39 +256,9 @@ export const ingestRecipeSource = recipeIngestionWorkflow.define({
   },
 });
 
-export const importForScrape = internalQuery({
-  args: { importId: v.id("recipeImports") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      sourceUrl: v.string(),
-      normalizedUrl: v.string(),
-      status: v.union(
-        v.literal("queued"),
-        v.literal("scraping"),
-        v.literal("scraped"),
-        v.literal("processing"),
-        v.literal("parsed"),
-        v.literal("needs_review"),
-        v.literal("completed"),
-        v.literal("failed"),
-      ),
-    }),
-  ),
-  handler: async (ctx, { importId }) => {
-    const recipeImport = await ctx.db.get(importId);
-    if (recipeImport === null) return null;
-    return {
-      sourceUrl: recipeImport.sourceUrl,
-      normalizedUrl: recipeImport.normalizedUrl,
-      status: recipeImport.status,
-    };
-  },
-});
-
 export const markScraping = internalMutation({
   args: { importId: v.id("recipeImports") },
-  returns: v.null(),
+  returns: v.object({ url: v.string() }),
   handler: async (ctx, { importId }) => {
     const recipeImport = await ctx.db.get(importId);
     if (recipeImport === null) throw new Error("Recipe import was not found");
@@ -329,7 +269,7 @@ export const markScraping = internalMutation({
       recipeImport.status === "needs_review" ||
       recipeImport.status === "completed"
     ) {
-      return null;
+      return { url: recipeImport.normalizedUrl };
     }
     const now = Date.now();
     await ctx.db.patch(importId, {
@@ -339,21 +279,7 @@ export const markScraping = internalMutation({
       startedAt: recipeImport.startedAt ?? now,
       updatedAt: now,
     });
-    return null;
-  },
-});
-
-export const scrapeRecipePage = internalAction({
-  args: { importId: v.id("recipeImports") },
-  returns: scrapeResult,
-  handler: async (ctx, { importId }): Promise<RecipeScrapePayload> => {
-    const recipeImport: { sourceUrl: string; normalizedUrl: string; status: string } | null =
-      await ctx.runQuery(internal.recipeIngestion.importForScrape, { importId });
-    if (recipeImport === null) throw new Error("Recipe import was not found");
-
-    return await ctx.runAction(internal.recipeWebScrape.scrapePage, {
-      url: recipeImport.normalizedUrl,
-    });
+    return { url: recipeImport.normalizedUrl };
   },
 });
 
@@ -402,65 +328,6 @@ export const persistScrape = internalMutation({
       updatedAt: now,
     });
     return artifactId;
-  },
-});
-
-// This remains a narrow inspection contract for agent operations. The agent
-// receives source evidence, not a client-authored recipe or grocery list.
-export const agentReadyArtifact = internalQuery({
-  args: { importId: v.id("recipeImports") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      artifactId: v.id("recipeScrapeArtifacts"),
-      sourceUrl: v.string(),
-      sourceKind: v.optional(
-        v.union(
-          v.literal("direct"),
-          v.literal("email"),
-          v.literal("agent_discovery"),
-        ),
-      ),
-      sourceQuery: v.optional(v.string()),
-      markdown: v.string(),
-      recipeJsonLd: v.optional(v.string()),
-      imageSourceUrl: v.optional(v.string()),
-      pageTitle: v.optional(v.string()),
-      pageDescription: v.optional(v.string()),
-      pageLanguage: v.optional(v.string()),
-      canonicalUrl: v.optional(v.string()),
-      truncated: v.boolean(),
-    }),
-  ),
-  handler: async (ctx, { importId }) => {
-    const recipeImport = await ctx.db.get(importId);
-    if (
-      recipeImport === null ||
-      !["scraped", "processing", "parsed", "needs_review", "completed"].includes(
-        recipeImport.status,
-      )
-    ) {
-      return null;
-    }
-    const artifact = await ctx.db
-      .query("recipeScrapeArtifacts")
-      .withIndex("by_import", (q) => q.eq("importId", importId))
-      .unique();
-    if (artifact === null) return null;
-    return {
-      artifactId: artifact._id,
-      sourceUrl: artifact.sourceUrl,
-      sourceKind: recipeImport.sourceKind,
-      sourceQuery: recipeImport.sourceQuery,
-      markdown: artifact.markdown,
-      recipeJsonLd: artifact.recipeJsonLd,
-      imageSourceUrl: artifact.imageSourceUrl,
-      pageTitle: artifact.pageTitle,
-      pageDescription: artifact.pageDescription,
-      pageLanguage: artifact.pageLanguage,
-      canonicalUrl: artifact.canonicalUrl,
-      truncated: artifact.truncated,
-    };
   },
 });
 

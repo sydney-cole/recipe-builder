@@ -73,7 +73,7 @@ describe("AddRecipeToListButton", () => {
     await user.click(screen.getByRole("button", { name: /New grocery list/ }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "You have already added this list to groceries. Want to add it again?",
+      "You have already added this recipe to a grocery list. Want to add it again?",
     );
     expect(screen.getByRole("dialog")).toHaveTextContent("Existing list: Lemon chicken");
     expect(mocks.mutation).not.toHaveBeenCalled();
@@ -102,7 +102,7 @@ describe("AddRecipeToListButton", () => {
     await user.click(screen.getByRole("button", { name: /New grocery list/ }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "You have already added this list to groceries. Want to add it again?",
+      "You have already added this recipe to a grocery list. Want to add it again?",
     );
     expect(mocks.mutation).not.toHaveBeenCalled();
   });

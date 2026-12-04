@@ -7,31 +7,18 @@ import {
   buildRecipeScrapePayload,
   extractRecipeJsonLd,
   extractRecipeRating,
+  scrapeResult,
 } from "./lib/recipeScrape";
 import { readBodyWithLimit } from "./lib/boundedFetch";
-import { assertPublicResolution } from "./lib/publicDns";
+import { fetchFromPublicHost, PublicFetchError } from "./lib/publicFetch";
 import { isPublicUrlHostname } from "./lib/urls";
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const RATING_FETCH_TIMEOUT_MS = 8_000;
 const MAX_REDIRECTS = 5;
-const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 const USER_AGENT =
   "Mozilla/5.0 (compatible; PerfectPlateBot/1.0; +https://perfectplate.app)";
-
-const scrapeResult = v.object({
-  markdown: v.string(),
-  recipeJsonLd: v.optional(v.string()),
-  imageSourceUrl: v.optional(v.string()),
-  pageTitle: v.optional(v.string()),
-  pageDescription: v.optional(v.string()),
-  pageLanguage: v.optional(v.string()),
-  canonicalUrl: v.optional(v.string()),
-  contentType: v.optional(v.string()),
-  statusCode: v.optional(v.number()),
-  truncated: v.boolean(),
-});
 
 function safeRecipeUrl(value: string) {
   const url = new URL(value);
@@ -77,35 +64,24 @@ async function fetchHtml(url: URL, timeoutMs = FETCH_TIMEOUT_MS) {
   // The timer stays armed until the body is fully read; a server that sends
   // headers promptly and then stalls must not hold the action open.
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  let currentUrl = url;
-  let response: Response;
   try {
-    for (let redirect = 0; ; redirect += 1) {
-      try {
-        await assertPublicResolution(currentUrl.hostname);
-      } catch {
-        throw new Error("Recipe page host is not public");
+    let fetched;
+    try {
+      fetched = await fetchFromPublicHost(url, {
+        validateUrl: safeRecipeUrl,
+        maxRedirects: MAX_REDIRECTS,
+        signal: controller.signal,
+        headers: { "user-agent": USER_AGENT, accept: "text/html,*/*;q=0.8" },
+      });
+    } catch (error) {
+      if (!(error instanceof PublicFetchError)) throw error;
+      if (error.reason === "host_not_public") throw new Error("Recipe page host is not public");
+      if (error.reason === "unreachable") {
+        throw new Error(`recipe_scrape_failed: could not reach ${error.hostname}`);
       }
-      try {
-        // Redirects are followed by hand so every hop is checked against the
-        // same public-host rules as the original URL.
-        response = await fetch(currentUrl, {
-          redirect: "manual",
-          signal: controller.signal,
-          headers: { "user-agent": USER_AGENT, accept: "text/html,*/*;q=0.8" },
-        });
-      } catch {
-        throw new Error(
-          `recipe_scrape_failed: could not reach ${currentUrl.hostname}`,
-        );
-      }
-      if (!REDIRECT_STATUSES.includes(response.status)) break;
-      const location = response.headers.get("location");
-      if (!location || redirect === MAX_REDIRECTS) {
-        throw new Error("recipe_scrape_failed: too many or invalid redirects");
-      }
-      currentUrl = safeRecipeUrl(new URL(location, currentUrl).toString());
+      throw new Error("recipe_scrape_failed: too many or invalid redirects");
     }
+    const { response, finalUrl: currentUrl } = fetched;
 
     const contentType = response.headers
       .get("content-type")

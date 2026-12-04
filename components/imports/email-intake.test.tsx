@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EmailIntake } from "./email-intake";
 
 const mocks = vi.hoisted(() => ({
+  ensureInbox: vi.fn(),
   inbox: null as null | { _id: string; email: string },
   recentEmails: [] as Array<{
     _id: string;
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/convex/_generated/api", () => ({
   api: {
-    email: { currentInbox: "currentInbox", recentInboundEmails: "recentInboundEmails" },
+    email: { currentInbox: "currentInbox", recentInboundEmails: "recentInboundEmails", ensureInbox: "ensureInbox" },
     recipes: { get: "recipeGet", currentId: "currentRecipeId" },
     recipeCards: { addToBook: "addToBook", setCurrent: "setCurrent" },
     groceryLists: {
@@ -49,7 +50,7 @@ vi.mock("convex/react", () => ({
       saved: null,
     };
   },
-  useMutation: () => vi.fn().mockResolvedValue(null),
+  useMutation: (reference: string) => reference === "ensureInbox" ? mocks.ensureInbox : vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -60,13 +61,21 @@ describe("EmailIntake", () => {
   beforeEach(() => {
     mocks.inbox = null;
     mocks.recentEmails = [];
+    mocks.ensureInbox.mockReset().mockResolvedValue(null);
   });
 
-  it("does not expose inbox connection or provisioning controls", () => {
+  it("sets up a private address when the user has none yet", () => {
     render(<EmailIntake />);
 
+    expect(mocks.ensureInbox).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Setting up your private recipe address…")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("button", { name: /connect recipe inbox/i })).not.toBeInTheDocument();
-    expect(screen.getByText("The shared PerfectPlate inbox is not configured on this deployment.")).toBeInTheDocument();
+  });
+
+  it("does not request another address once the user has one", () => {
+    mocks.inbox = { _id: "inbox-1", email: "recipes@example.com" };
+    render(<EmailIntake />);
+    expect(mocks.ensureInbox).not.toHaveBeenCalled();
   });
 
   it("shows the forwarding address and recent email history", () => {

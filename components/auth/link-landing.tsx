@@ -168,7 +168,7 @@ function ResetPassword({ emailCode }: { emailCode: string }) {
       </p>
 
       {error && (
-        <Alert className="mt-6 border-red-200 bg-red-50" role="alert">
+        <Alert variant="destructive" className="mt-6">
           <AlertTitle>{error.title}</AlertTitle>
           <AlertDescription>{error.description}</AlertDescription>
         </Alert>

@@ -6,8 +6,8 @@ export type RecipeModelConfig = {
   apiKey: string;
 };
 
-export const DEFAULT_ANTHROPIC_RECIPE_MODEL = "claude-sonnet-5";
-export const DEFAULT_OPENAI_RECIPE_MODEL = "gpt-5-mini";
+const DEFAULT_ANTHROPIC_RECIPE_MODEL = "claude-sonnet-5";
+const DEFAULT_OPENAI_RECIPE_MODEL = "gpt-5-mini";
 
 const DEFAULT_MODELS: Partial<Record<RecipeModelProvider, string>> = {
   anthropic: DEFAULT_ANTHROPIC_RECIPE_MODEL,

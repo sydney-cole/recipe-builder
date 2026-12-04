@@ -1,15 +1,13 @@
 import { Blob as NodeBlob } from "node:buffer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import agentTest from "@convex-dev/agent/test";
+import { describe, expect, it, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { queueRecipeSource } from "./recipeIngestion";
 import {
-  emailedCode,
-  fromBrowser,
   initAuthTest,
   signedInUser,
   signUp,
-  TEST_PASSWORD,
   type AuthTest,
 } from "./testing.helpers";
 
@@ -81,15 +79,64 @@ async function createRecipe(
   });
 }
 
+type TestListItem = { name: string; quantity?: number; quantityText?: string; unit?: string };
+
+/** An active grocery list owned by `userId`, with `items` in order. Returns the list and item ids. */
+async function createList(
+  t: AuthTest,
+  userId: Id<"users">,
+  name: string,
+  items: TestListItem[] = [],
+) {
+  return await t.run(async (ctx) => {
+    const now = Date.now();
+    const listId = await ctx.db.insert("groceryLists", {
+      userId,
+      name,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const itemIds: Id<"groceryListItems">[] = [];
+    for (const [index, item] of items.entries()) {
+      const itemName = item.name.trim().toLowerCase();
+      itemIds.push(await ctx.db.insert("groceryListItems", {
+        listId,
+        ...item,
+        name: itemName,
+        normalizedName: itemName,
+        isChecked: false,
+        sortOrder: index + 1,
+        createdAt: now,
+        updatedAt: now,
+      }));
+    }
+    return { listId, itemIds };
+  });
+}
+
+async function giveInbox(t: AuthTest, userId: Id<"users">, inboxId: string) {
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert("userInboxes", {
+      userId,
+      inboxId,
+      email: `${inboxId}@agentmail.to`,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+}
+
 /**
- * Forwards a link the user already imported, so the forward is recorded
- * without starting a workflow. Returns the users the forward was attributed to.
+ * Sends a link the user already imported to an inbox, so the email is
+ * recorded without starting a workflow. Returns the users it was attributed to.
  */
-async function forwardKnownLink(t: AuthTest, from: string, eventId: string) {
+async function forwardKnownLink(t: AuthTest, inboxId: string, from: string, eventId: string) {
   await t.mutation(internal.email.onMessageReceived, {
     eventId,
     thread: {},
-    message: { inbox_id: "inbox-1", from, text: "https://example.com/known-recipe" },
+    message: { inbox_id: inboxId, from, text: "https://example.com/known-recipe" },
   });
   return await t.run(async (ctx) =>
     (await ctx.db.query("inboundRecipeEmails").collect())
@@ -116,16 +163,6 @@ async function importKnownLink(t: AuthTest, userId: Id<"users">) {
 }
 
 describe("email functions", () => {
-  const configuredInbox = process.env.AGENTMAIL_INBOX_ID;
-
-  beforeEach(() => {
-    process.env.AGENTMAIL_INBOX_ID = "inbox-1";
-  });
-
-  afterEach(() => {
-    if (configuredInbox === undefined) delete process.env.AGENTMAIL_INBOX_ID;
-    else process.env.AGENTMAIL_INBOX_ID = configuredInbox;
-  });
 
   it("requires authentication and deduplicates normalized URL submissions", async () => {
     const t = initTest();
@@ -269,6 +306,7 @@ describe("email functions", () => {
   it("does not retry a URL by email after extraction found no recipe in Discover", async () => {
     const t = initTest();
     const userId = await createSignedInUser(t, "FailedDiscoverUrl");
+    await giveInbox(t, userId, "inbox-1");
     const importId = await t.run(async (ctx) => {
       const now = Date.now();
       return await ctx.db.insert("recipeImports", {
@@ -367,94 +405,53 @@ describe("email functions", () => {
     ).rejects.toThrow(/Unauthenticated/);
   });
 
-  it("forwarded mail from an unconfirmed address is not attributed", async () => {
+  it("ignores mail to an inbox no account owns, whatever its From header says", async () => {
     const t = initTest();
-    await signUp(t, "unconfirmed@example.com");
+    const { userId } = await signedInUser(t, "owner@example.com");
+    await importKnownLink(t, userId);
 
-    expect(await t.mutation(internal.email.onMessageReceived, {
-      eventId: "unconfirmed-forward-event",
-      thread: {},
-      message: {
-        inbox_id: "inbox-1",
-        from: "Unconfirmed <unconfirmed@example.com>",
-        text: "https://example.com/some-recipe",
-      },
-    })).toEqual({ queued: 0 });
+    expect(await forwardKnownLink(t, "inbox-nobody-owns", "owner@example.com", "spoofed-event")).toEqual([]);
     expect(await t.run(async (ctx) => ctx.db.query("inboundRecipeEmails").collect())).toEqual([]);
   });
 
-  it("forwarded mail from a confirmed address is attributed", async () => {
+  it("attributes mail by the private inbox it arrives at, not the sender", async () => {
     const t = initTest();
-    const { userId, as } = await signedInUser(t, "Confirmed@Example.com");
-    // An existing import of the link keeps the forward from starting a
-    // workflow, so the test only observes the attribution.
-    await t.run(async (ctx) => {
-      const now = Date.now();
-      await ctx.db.insert("recipeImports", {
-        requestedBy: userId,
-        sourceUrl: "https://example.com/confirmed-recipe",
-        normalizedUrl: "https://example.com/confirmed-recipe",
-        sourceKind: "email",
-        workflowId: "existing-workflow",
-        status: "queued",
-        attemptCount: 0,
-        createdAt: now,
-        updatedAt: now,
-      });
-    });
+    const { userId, as } = await signedInUser(t, "owner@example.com");
+    const { userId: otherId } = await signedInUser(t, "other@example.com");
+    await giveInbox(t, userId, "owner-inbox");
+    await giveInbox(t, otherId, "other-inbox");
+    await importKnownLink(t, userId);
+    await importKnownLink(t, otherId);
 
-    await t.mutation(internal.email.onMessageReceived, {
-      eventId: "confirmed-forward-event",
-      thread: {},
-      message: {
-        inbox_id: "inbox-1",
-        from: "Confirmed <confirmed@example.com>",
-        text: "https://example.com/confirmed-recipe",
-      },
-    });
-
-    const inbound = await t.run(async (ctx) => ctx.db.query("inboundRecipeEmails").collect());
-    expect(inbound).toHaveLength(1);
-    expect(inbound[0].userId).toBe(userId);
+    expect(await forwardKnownLink(t, "owner-inbox", "Friend <friend@example.com>", "friend-event")).toEqual([userId]);
+    expect(await forwardKnownLink(t, "other-inbox", "owner@example.com", "spoof-event")).toEqual([otherId]);
     expect(await as.query(api.email.recentInboundEmails)).toHaveLength(1);
   });
 
-  it("after an email change, attributes forwards from the new address only", async () => {
+  it("ignores mail to the inbox of an account being deleted", async () => {
     const t = initTest();
-    const { userId, as } = await signedInUser(t, "before@example.com");
-    await importKnownLink(t, userId);
+    const { userId } = await signedInUser(t, "leaving@example.com");
+    await giveInbox(t, userId, "leaving-inbox");
+    await t.run(async (ctx) => ctx.db.patch(userId, { deletionRequestedAt: Date.now() }));
 
-    const started = await fromBrowser(as).mutation(api.auth.startChangeEmail, {
-      newEmail: "after@example.com",
-      currentPassword: TEST_PASSWORD,
-    });
-    if (!started.success) throw new Error(JSON.stringify(started.userError));
-    expect(
-      await fromBrowser(as).mutation(api.auth.completeChangeEmail, {
-        emailCode: await emailedCode(t, "after@example.com"),
-        browserSecret: started.browserSecret,
-      }),
-    ).toEqual({ success: true });
-
-    expect((await t.run(async (ctx) => ctx.db.get(userId)))?.email).toBe("after@example.com");
-    expect(await forwardKnownLink(t, "before@example.com", "old-address-event")).toEqual([]);
-    expect(await forwardKnownLink(t, "after@example.com", "new-address-event")).toEqual([userId]);
+    expect(await forwardKnownLink(t, "leaving-inbox", "leaving@example.com", "late-event")).toEqual([]);
   });
 
-  it("attributes to the one verified owner when several users rows share an email", async () => {
+  it("shows a user their own inbox address and sets one up only once", async () => {
     const t = initTest();
-    const { userId } = await signedInUser(t, "shared@example.com");
-    // For example a v1 row of the same person, who signed up again on 2.0.
-    await t.run(async (ctx) =>
-      ctx.db.insert("users", {
-        email: "shared@example.com",
-        emailVerificationTime: Date.now(),
-        createdAt: Date.now(),
-      }),
-    );
-    await importKnownLink(t, userId);
+    const { userId, as } = await signedInUser(t, "owner@example.com");
+    expect(await as.query(api.email.currentInbox)).toBeNull();
 
-    expect(await forwardKnownLink(t, "shared@example.com", "shared-event")).toEqual([userId]);
+    await as.mutation(api.email.ensureInbox, {});
+    const scheduled = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(scheduled.map((job) => job.name)).toEqual(["email:createUserInbox"]);
+
+    await t.mutation(internal.email.saveUserInbox, { userId, inboxId: "first", email: "first@agentmail.to" });
+    await t.mutation(internal.email.saveUserInbox, { userId, inboxId: "second", email: "second@agentmail.to" });
+    expect(await as.query(api.email.currentInbox)).toEqual({ email: "first@agentmail.to" });
+
+    await as.mutation(api.email.ensureInbox, {});
+    expect(await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(1);
   });
 
   it("reimports an emailed URL when its previous recipe was deleted", async () => {
@@ -575,7 +572,6 @@ describe("email functions", () => {
   });
 
   it("bounds webhook event identifiers before deduplication", async () => {
-    process.env.AGENTMAIL_INBOX_ID = "bounded-inbox";
     const t = initTest();
     const userId = await createUser(t, "BoundedWebhook");
     const longEventId = `event-${"x".repeat(600)}`;
@@ -636,8 +632,9 @@ describe("user settings", () => {
     ).rejects.toThrow(/Name is required/);
   });
 
-  it("deletes account-owned data and disconnects retained recipe imports", async () => {
+  it("deletes account-owned data and the user's recipes", async () => {
     const t = initTest();
+    agentTest.register(t);
     const userId = await createSignedInUser(t, "DeleteMe");
     const recipeId = await createRecipe(t, "account-recipe", { requestedBy: userId });
     const records = await t.run(async (ctx) => {
@@ -684,9 +681,8 @@ describe("user settings", () => {
     await t.run(async (ctx) => {
       expect(await ctx.db.get(userId)).toBeNull();
       for (const id of Object.values(records)) expect(await ctx.db.get(id)).toBeNull();
-      const recipe = await ctx.db.get(recipeId);
-      const recipeImport = recipe?.importId ? await ctx.db.get(recipe.importId) : null;
-      expect(recipeImport?.requestedBy).toBeUndefined();
+      expect(await ctx.db.get(recipeId)).toBeNull();
+      expect(await ctx.db.query("recipeImports").collect()).toEqual([]);
     });
   });
 });
@@ -768,6 +764,7 @@ describe("Convex Auth accounts", () => {
 
   it("account deletion revokes sessions and removes verified emails", async () => {
     const t = initTest();
+    agentTest.register(t);
     const { userId, as } = await signedInUser(t, "leaving@example.com");
     expect(await as.query(api.auth.isAuthenticated)).toBe(true);
 
@@ -957,9 +954,8 @@ describe("recipe scrape persistence", () => {
     });
     expect(second).toBe(first);
     await expect(
-      t.query(internal.recipeIngestion.agentReadyArtifact, { importId }),
+      t.query(internal.recipeAgentData.processingInput, { importId }),
     ).resolves.toMatchObject({
-      artifactId: first,
       sourceUrl: "https://example.com/soup",
       sourceKind: "agent_discovery",
       sourceQuery: "bright tomato soup",
@@ -1116,7 +1112,7 @@ describe("agent-generated recipe persistence", () => {
       const recipe = await ctx.db.get(first.recipeId);
       const recipeIngredients = await ctx.db
         .query("recipeIngredients")
-        .withIndex("by_recipe", (q) => q.eq("recipeId", first.recipeId))
+        .withIndex("by_recipe_and_position", (q) => q.eq("recipeId", first.recipeId))
         .collect();
       const groceryLists = await ctx.db
         .query("groceryLists")
@@ -1345,15 +1341,10 @@ describe("editable grocery lists", () => {
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
 
-    const listId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Weekend",
-    });
-    const itemId = await asOwner.mutation(api.groceryLists.addItem, {
+    const {
       listId,
-      name: "Tomatoes",
-      quantity: 2,
-      unit: "lb",
-    });
+      itemIds: [itemId],
+    } = await createList(t, ownerId, "Weekend", [{ name: "Tomatoes", quantity: 2, unit: "lb" }]);
     await expect(
       asOther.mutation(api.groceryLists.updateItem, {
         itemId,
@@ -1367,18 +1358,14 @@ describe("editable grocery lists", () => {
       quantity: 3,
       isChecked: true,
     });
-    await asOwner.mutation(api.groceryLists.updateList, {
-      listId,
-      name: "Saturday market",
-      status: "completed",
-    });
     expect(await asOwner.query(api.groceryLists.get, { listId })).toMatchObject({
-      list: { name: "Saturday market", status: "completed" },
+      list: { name: "Weekend", status: "active" },
       items: [{ name: "cherry tomatoes", quantity: 3, isChecked: true }],
     });
 
     await asOwner.mutation(api.groceryLists.removeList, { listId });
     expect(await asOwner.query(api.groceryLists.get, { listId })).toBeNull();
+    expect(await asOwner.query(api.groceryLists.get, { listId: "not-a-list-id" })).toBeNull();
   });
 });
 
@@ -1570,11 +1557,12 @@ describe("grocery list validation branches", () => {
     const asOwner = sessionOf(t, ownerId);
     const recipeId = await createRecipe(t, "pancakes", { requestedBy: ownerId });
     const unrelatedRecipeId = await createRecipe(t, "omelet", { requestedBy: ownerId });
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Milk", quantity: 1, unit: "cup" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Large eggs", quantity: 2 });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "all-purpose flour", quantity: 1, unit: "cup" });
-    await asOwner.mutation(api.groceryLists.addItem, { listId, name: "kosher salt", quantity: 0.5, unit: "tsp" });
+    const { listId } = await createList(t, ownerId, "Weekend", [
+      { name: "Milk", quantity: 1, unit: "cup" },
+      { name: "Large eggs", quantity: 2 },
+      { name: "all-purpose flour", quantity: 1, unit: "cup" },
+      { name: "kosher salt", quantity: 0.5, unit: "tsp" },
+    ]);
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.insert("savedRecipes", { userId: ownerId, recipeId, isFavorite: false, createdAt: now, updatedAt: now });
@@ -1633,7 +1621,7 @@ describe("grocery list validation branches", () => {
     expect(created?.items.find((item) => item.normalizedName === "carrots")).toMatchObject({ quantity: 3, quantityText: "3", category: "Produce" });
     expect(created?.items.find((item) => item.normalizedName === "salt")?.quantity).toBeUndefined();
 
-    const weekendId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
+    const { listId: weekendId } = await createList(t, ownerId, "Weekend");
     await asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId, listId: weekendId, servingsMultiplier: 2 });
     const added = await asOwner.query(api.groceryLists.get, { listId: weekendId });
     expect(added?.items.find((item) => item.normalizedName === "carrots")).toMatchObject({ quantity: 4, category: "Produce" });
@@ -1647,10 +1635,10 @@ describe("grocery list validation branches", () => {
     const t = initTest();
     const ownerId = await createSignedInUser(t, "StaleEditorCook");
     const asOwner = sessionOf(t, ownerId);
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Shared trip" });
-    const milkId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Milk" });
-    const breadId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Bread" });
-    const addedElsewhereId = await asOwner.mutation(api.groceryLists.addItem, { listId, name: "Eggs" });
+    const {
+      listId,
+      itemIds: [milkId, breadId, addedElsewhereId],
+    } = await createList(t, ownerId, "Shared trip", [{ name: "Milk" }, { name: "Bread" }, { name: "Eggs" }]);
 
     await asOwner.mutation(api.groceryLists.save, {
       listId,
@@ -1666,6 +1654,71 @@ describe("grocery list validation branches", () => {
     );
   });
 
+  it("writes only the fields a save changes and leaves other edits alone", async () => {
+    const t = initTest();
+    const ownerId = await createSignedInUser(t, "PartialSaveCook");
+    const asOwner = sessionOf(t, ownerId);
+    const {
+      listId,
+      itemIds: [flourId, sugarId, butterId],
+    } = await createList(t, ownerId, "Baking", [
+      { name: "Flour", quantity: 2, quantityText: "2", unit: "cup" },
+      { name: "Sugar", quantity: 1, quantityText: "1", unit: "cup" },
+      { name: "Butter", quantity: 0.5, quantityText: "1/2", unit: "cup" },
+    ]);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(flourId, { category: "Baking", notes: "bread flour" });
+    });
+
+    // Another device checks items off after the editor loaded the list.
+    await asOwner.mutation(api.groceryLists.updateItem, { itemId: flourId, isChecked: true });
+    await asOwner.mutation(api.groceryLists.updateItem, { itemId: sugarId, isChecked: true });
+
+    await asOwner.mutation(api.groceryLists.save, {
+      listId,
+      requestId: "partial-save-request",
+      name: "Baking",
+      removedItemIds: [],
+      items: [
+        { itemId: sugarId, unit: "lb" },
+        { itemId: butterId, quantityText: "1" },
+        { name: "Eggs", quantityText: "6", unit: null, category: "Dairy & Eggs" },
+      ],
+    });
+
+    await t.run(async (ctx) => {
+      const items = await ctx.db
+        .query("groceryListItems")
+        .withIndex("by_list_and_order", (q) => q.eq("listId", listId))
+        .collect();
+      expect(items.map((item) => item.name)).toEqual(["flour", "sugar", "butter", "eggs"]);
+      const [flour, sugar, butter, eggs] = items;
+      expect(flour).toMatchObject({
+        quantity: 2,
+        quantityText: "2",
+        unit: "cup",
+        category: "Baking",
+        notes: "bread flour",
+        isChecked: true,
+        sortOrder: 1,
+      });
+      expect(sugar).toMatchObject({ quantity: 1, unit: "lb", isChecked: true, sortOrder: 2 });
+      expect(butter).toMatchObject({ quantityText: "1", isChecked: false });
+      expect(butter.quantity).toBeUndefined();
+      expect(eggs).toMatchObject({ quantityText: "6", isChecked: false, sortOrder: 4 });
+    });
+
+    await expect(
+      asOwner.mutation(api.groceryLists.save, {
+        listId,
+        requestId: "partial-save-nameless",
+        name: "Baking",
+        removedItemIds: [],
+        items: [{ quantityText: "1" }],
+      }),
+    ).rejects.toThrow(/need a name/);
+  });
+
   it("adds an imported recipe that is not in the Recipe Book to an existing list", async () => {
     const t = initTest();
     const ownerId = await createSignedInUser(t, "UnsavedImportCook");
@@ -1676,8 +1729,8 @@ describe("grocery list validation branches", () => {
     await t.run(async (ctx) => {
       await ctx.db.insert("recipeIngredients", { recipeId, position: 1, originalText: "2 lemons", name: "Lemons", normalizedName: "lemons", quantity: 2, isOptional: false });
     });
-    const listId = await asOwner.mutation(api.groceryLists.create, { name: "Weekend" });
-    const otherListId = await asOther.mutation(api.groceryLists.create, { name: "Other" });
+    const { listId } = await createList(t, ownerId, "Weekend");
+    const { listId: otherListId } = await createList(t, otherId, "Other");
 
     await asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId, listId });
     const result = await asOwner.query(api.groceryLists.get, { listId });
@@ -1696,29 +1749,13 @@ describe("grocery list validation branches", () => {
     const otherId = await createSignedInUser(t, "OtherCombiner");
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
-    const firstListId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Dinner",
-    });
-    const secondListId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Weekend",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: firstListId,
-      name: "milk",
-      quantity: 2,
-      unit: "cup",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: secondListId,
-      name: "Milk",
-      quantityText: "3",
-      unit: "cups",
-    });
-    await asOwner.mutation(api.groceryLists.addItem, {
-      listId: secondListId,
-      name: "Bread",
-      quantity: 1,
-    });
+    const { listId: firstListId } = await createList(t, ownerId, "Dinner", [
+      { name: "milk", quantity: 2, unit: "cup" },
+    ]);
+    const { listId: secondListId } = await createList(t, ownerId, "Weekend", [
+      { name: "Milk", quantityText: "3", unit: "cups" },
+      { name: "Bread", quantity: 1 },
+    ]);
 
     await expect(
       asOther.mutation(api.groceryLists.combineLists, {
@@ -1858,81 +1895,52 @@ describe("grocery list validation branches", () => {
     });
   });
 
-  it("covers anonymous access, nullable edits, item deletion, and validation", async () => {
+  it("covers anonymous access, nullable edits, and validation", async () => {
     const t = initTest();
     const ownerId = await createSignedInUser(t, "ListEditor");
     const otherId = await createSignedInUser(t, "ListViewer");
     const asOwner = sessionOf(t, ownerId);
     const asOther = sessionOf(t, otherId);
+    const saveArgs = { requestId: "bounded-list-fields", name: "Editable list", items: [] };
+    const savedItem = { name: "Milk", isChecked: false, sortOrder: 1 };
 
     await expect(t.query(api.groceryLists.listMine)).rejects.toThrow(
       /Unauthenticated/,
     );
     await expect(
-      t.mutation(api.groceryLists.create, { name: "Anonymous" }),
+      t.mutation(api.groceryLists.save, saveArgs),
     ).rejects.toThrow(/Unauthenticated/);
     await expect(
-      asOwner.mutation(api.groceryLists.create, { name: "  " }),
+      asOwner.mutation(api.groceryLists.save, { ...saveArgs, name: "  " }),
     ).rejects.toThrow(/List name/);
 
-    const listId = await asOwner.mutation(api.groceryLists.create, {
-      name: "Editable list",
-    });
+    const {
+      listId,
+      itemIds: [firstItemId],
+    } = await createList(t, ownerId, "Editable list", [{ name: "Milk" }]);
     expect(await asOther.query(api.groceryLists.get, { listId })).toBeNull();
     expect(await asOwner.query(api.groceryLists.listMine)).toHaveLength(1);
     await expect(
-      asOwner.mutation(api.groceryLists.updateList, { listId, name: " " }),
-    ).rejects.toThrow(/List name/);
-    await asOwner.mutation(api.groceryLists.updateList, {
-      listId,
-      status: "active",
-    });
-    await expect(
-      asOwner.mutation(api.groceryLists.addItem, { listId, name: " " }),
+      asOwner.mutation(api.groceryLists.save, { ...saveArgs, listId, items: [{ ...savedItem, name: " " }] }),
     ).rejects.toThrow(/Item name/);
     await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
-        listId,
-        name: "Milk",
-        quantity: -1,
-      }),
+      asOwner.mutation(api.groceryLists.updateItem, { itemId: firstItemId, quantity: -1 }),
     ).rejects.toThrow(/Quantity/);
     await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
+      asOwner.mutation(api.groceryLists.save, {
+        ...saveArgs,
         listId,
-        name: "Milk",
-        unit: "x".repeat(101),
+        items: [{ ...savedItem, unit: "x".repeat(101) }],
       }),
     ).rejects.toThrow(/Unit must be at most 100 characters/);
     await expect(
       asOwner.mutation(api.groceryLists.save, {
+        ...saveArgs,
         listId,
-        requestId: "bounded-list-fields",
-        name: "Editable list",
-        items: [
-          {
-            name: "Milk",
-            notes: "x".repeat(501),
-            isChecked: false,
-            sortOrder: 1,
-          },
-        ],
+        items: [{ ...savedItem, notes: "x".repeat(501) }],
       }),
     ).rejects.toThrow(/Notes must be at most 500 characters/);
 
-    const firstItemId = await asOwner.mutation(api.groceryLists.addItem, {
-      listId,
-      name: "Milk",
-    });
-    const secondItemId = await asOwner.mutation(api.groceryLists.addItem, {
-      listId,
-      name: "Bread",
-      quantity: null,
-      quantityText: null,
-      unit: null,
-      category: null,
-      notes: null,
-    });
     await asOwner.mutation(api.groceryLists.updateItem, {
       itemId: firstItemId,
       quantity: null,
@@ -1954,15 +1962,6 @@ describe("grocery list validation branches", () => {
         quantity: Number.POSITIVE_INFINITY,
       }),
     ).rejects.toThrow();
-
-    await asOwner.mutation(api.groceryLists.removeItem, {
-      itemId: secondItemId,
-    });
-    await expect(
-      asOwner.mutation(api.groceryLists.removeItem, {
-        itemId: secondItemId,
-      }),
-    ).rejects.toThrow(/not found/);
   });
 
   it("cleans generated-list provenance and enforces the item limit", async () => {
@@ -2030,18 +2029,30 @@ describe("grocery list validation branches", () => {
       };
     });
 
-    await expect(
-      asOwner.mutation(api.groceryLists.addItem, {
-        listId,
-        name: "Overflow",
-      }),
-    ).rejects.toThrow(/at most 500/);
-    await asOwner.mutation(api.groceryLists.removeItem, {
-      itemId: sourcedItemId,
+    const overflowRecipeId = await createRecipe(t, "list-overflow", { requestedBy: ownerId });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("recipeIngredients", {
+        recipeId: overflowRecipeId,
+        position: 1,
+        originalText: "1 pear",
+        name: "Pear",
+        normalizedName: "pear",
+        isOptional: false,
+      });
     });
+    await expect(
+      asOwner.mutation(api.groceryLists.addRecipeToList, { recipeId: overflowRecipeId, listId }),
+    ).rejects.toThrow(/full/);
     await asOwner.mutation(api.groceryLists.removeList, { listId });
     await t.run(async (ctx) => {
       expect((await ctx.db.get(importId))?.generatedGroceryListId).toBeUndefined();
+      expect(await ctx.db.get(sourcedItemId)).toBeNull();
+      expect(
+        await ctx.db
+          .query("groceryListItemSources")
+          .withIndex("by_grocery_list_item", (q) => q.eq("groceryListItemId", sourcedItemId))
+          .first(),
+      ).toBeNull();
     });
   });
 });
@@ -2241,11 +2252,6 @@ describe("agent review and ingestion error branches", () => {
         importId: noArtifactId,
       }),
     ).toBeNull();
-    expect(
-      await t.query(internal.recipeIngestion.agentReadyArtifact, {
-        importId: noArtifactId,
-      }),
-    ).toBeNull();
   });
 
   it("covers import state transitions and completion outcomes", async () => {
@@ -2263,11 +2269,6 @@ describe("agent review and ingestion error branches", () => {
       await ctx.db.delete(id);
       return id;
     });
-    expect(
-      await t.query(internal.recipeIngestion.importForScrape, {
-        importId: missingImportId,
-      }),
-    ).toBeNull();
     await expect(
       t.mutation(internal.recipeIngestion.markScraping, {
         importId: missingImportId,
@@ -2286,7 +2287,9 @@ describe("agent review and ingestion error branches", () => {
         updatedAt: now,
       });
     });
-    await t.mutation(internal.recipeIngestion.markScraping, { importId });
+    await expect(t.mutation(internal.recipeIngestion.markScraping, { importId })).resolves.toEqual({
+      url: "https://example.com/state",
+    });
     await t.mutation(internal.recipeIngestion.markScraping, { importId });
     await t.mutation(internal.recipeIngestion.onIngestionComplete, {
       workflowId: "workflow-state",

@@ -1,3 +1,5 @@
+import { v } from "convex/values";
+
 const MAX_MARKDOWN_BYTES = 300_000;
 const MAX_JSON_LD_BYTES = 100_000;
 const MAX_JSON_LD_INPUT_BYTES = 250_000;
@@ -5,6 +7,19 @@ const MAX_JSON_LD_NODES = 2_000;
 const MAX_METADATA_LENGTH = 2_000;
 
 const textEncoder = new TextEncoder();
+
+export const scrapeResult = v.object({
+  markdown: v.string(),
+  recipeJsonLd: v.optional(v.string()),
+  imageSourceUrl: v.optional(v.string()),
+  pageTitle: v.optional(v.string()),
+  pageDescription: v.optional(v.string()),
+  pageLanguage: v.optional(v.string()),
+  canonicalUrl: v.optional(v.string()),
+  contentType: v.optional(v.string()),
+  statusCode: v.optional(v.number()),
+  truncated: v.boolean(),
+});
 
 export type RecipeScrapePayload = {
   markdown: string;

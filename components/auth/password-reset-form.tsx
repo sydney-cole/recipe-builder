@@ -3,7 +3,7 @@
 import { useStartPasswordRecovery } from "@convex-dev/auth/methods/email-password/react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Mail } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,17 @@ export function PasswordResetForm() {
   const { startPasswordRecovery } = useStartPasswordRecovery(api.auth);
   // The address a reset link was requested for, once the request is done.
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousSentTo = useRef(sentTo);
+
+  // The form and the "check your email" message replace each other, taking
+  // the focused control with them; move focus to the heading that announces
+  // the new state.
+  useEffect(() => {
+    if (previousSentTo.current === sentTo) return;
+    previousSentTo.current = sentTo;
+    headingRef.current?.focus();
+  }, [sentTo]);
   const [error, setError] = useState<AuthErrorMessage | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -65,7 +76,7 @@ export function PasswordResetForm() {
         <div className="w-full max-w-md">
           <div className="mb-10 lg:hidden"><Brand /></div>
           <p className="eyebrow">Reset your password</p>
-          <h1 className="font-display text-4xl font-semibold">
+          <h1 ref={headingRef} tabIndex={-1} className="font-display text-4xl font-semibold">
             {sentTo === null ? "Find your account" : "Check your email"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -75,7 +86,7 @@ export function PasswordResetForm() {
           </p>
 
           {error && (
-            <Alert className="mt-6 border-red-200 bg-red-50" role="alert">
+            <Alert variant="destructive" className="mt-6">
               <AlertTitle>{error.title}</AlertTitle>
               <AlertDescription>{error.description}</AlertDescription>
             </Alert>

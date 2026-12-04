@@ -7,20 +7,14 @@ import {
 } from "./_generated/server";
 import { normalizeIngredientName } from "./lib/ingredientName";
 import { recipeExtractionValidator } from "./lib/recipeAgentTypes";
+import { sourceSiteFromUrl } from "./lib/urls";
+import { ingredientCatalogEntry } from "./lib/userRecipes";
 
 // Recipe pages get edited, so an old extraction is re-run rather than reused.
-const EXTRACTION_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const EXTRACTION_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function optional<T>(value: T | null): T | undefined {
   return value === null ? undefined : value;
-}
-
-function sourceSiteFromUrl(sourceUrl: string) {
-  try {
-    return new URL(sourceUrl).hostname.replace(/^www\./, "");
-  } catch {
-    return undefined;
-  }
 }
 
 export const ensureProcessingThread = internalMutation({
@@ -229,36 +223,17 @@ export const persistGeneratedRecipe = internalMutation({
       const normalizedName =
         normalizeIngredientName(ingredient.normalizedName) ||
         normalizeIngredientName(ingredient.name);
-      let catalogIngredient = await ctx.db
-        .query("ingredients")
-        .withIndex("by_normalized_name", (q) =>
-          q.eq("normalizedName", normalizedName),
-        )
-        .first();
-      if (catalogIngredient === null) {
-        const ingredientId = await ctx.db.insert("ingredients", {
-          name: ingredient.name.trim(),
-          normalizedName,
-          category: optional(ingredient.category),
-          defaultUnit: optional(ingredient.unit),
-          createdAt: now,
-          updatedAt: now,
-        });
-        catalogIngredient = await ctx.db.get(ingredientId);
-      }
-      if (catalogIngredient === null) {
-        throw new Error("Ingredient catalog write failed");
-      }
-      if (catalogIngredient.category === undefined && ingredient.category !== null) {
-        await ctx.db.patch(catalogIngredient._id, {
-          category: ingredient.category,
-          updatedAt: now,
-        });
-      }
+      const ingredientId = await ingredientCatalogEntry(
+        ctx,
+        ingredient.name.trim(),
+        normalizedName,
+        optional(ingredient.unit),
+        optional(ingredient.category),
+      );
 
       await ctx.db.insert("recipeIngredients", {
         recipeId,
-        ingredientId: catalogIngredient._id,
+        ingredientId,
         position: index + 1,
         section: optional(ingredient.section),
         originalText: ingredient.originalText.trim(),

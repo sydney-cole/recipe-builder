@@ -10,10 +10,12 @@ import {
   type RecipePageRating,
   type RecipeSearchResult,
 } from "./lib/recipeSearch";
+import { requireUser } from "./lib/auth";
+import { recordSearchRequest } from "./lib/rateLimits";
 
 const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const SEARCH_TIMEOUT_MS = 15_000;
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+export const SEARCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 // More than we show, so filtering out roundups and duplicates still leaves a
 // full page of results.
 const REQUESTED_RESULTS = 15;
@@ -43,10 +45,19 @@ export const cached = internalQuery({
       .query("recipeSearchCache")
       .withIndex("by_query", (q) => q.eq("normalizedQuery", normalizedQuery))
       .unique();
-    if (entry === null || entry.createdAt < Date.now() - CACHE_TTL_MS) {
+    if (entry === null || entry.createdAt < Date.now() - SEARCH_CACHE_TTL_MS) {
       return null;
     }
     return entry.results.slice(0, MAX_SEARCH_RESULTS);
+  },
+});
+
+export const recordSearch = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    await recordSearchRequest(ctx, await requireUser(ctx));
+    return null;
   },
 });
 
@@ -132,6 +143,7 @@ export const search = action({
 
     const apiKey = process.env.TAVILY_API_KEY?.trim();
     if (!apiKey) throw new ConvexError({ code: "search_not_configured" });
+    await ctx.runMutation(internal.recipeSearch.recordSearch, {});
 
     const candidates = await searchTavily(apiKey, normalizedQuery);
     let pages: RecipePageRating[] = [];

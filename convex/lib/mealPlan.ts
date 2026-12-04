@@ -1,7 +1,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
 const MAX_RANGE_ENTRIES = 300;
 

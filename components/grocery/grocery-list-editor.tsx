@@ -1,9 +1,11 @@
 "use client";
 
 import { useMutation } from "convex/react";
+import type { FunctionArgs } from "convex/server";
 import { Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LiveRegion } from "@/components/feedback/live-region";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,16 +16,17 @@ import { groceryCategoryOrder } from "@/convex/lib/groceryCategory";
 import type { GroceryItem } from "@/lib/data/types";
 import { UnsavedChangesBar, UnsavedNotice, useIsPhone } from "./unsaved-changes-bar";
 
-function sameItem(first: GroceryItem, second: GroceryItem) {
-  return (
-    first.name === second.name &&
-    first.quantity === second.quantity &&
-    first.unit === second.unit &&
-    first.category === second.category &&
-    first.checked === second.checked &&
-    first.source === second.source &&
-    first.planAmount === second.planAmount
-  );
+type SaveItem = FunctionArgs<typeof api.groceryLists.save>["items"][number];
+
+const EDITABLE_FIELDS = ["name", "quantity", "unit", "category"] as const;
+
+function savedChanges(item: GroceryItem, saved: GroceryItem) {
+  const changes: SaveItem = {};
+  if (item.name !== saved.name) changes.name = item.name;
+  if (item.quantity !== saved.quantity) changes.quantityText = item.quantity || null;
+  if (item.unit !== saved.unit) changes.unit = item.unit || null;
+  if (item.category !== saved.category) changes.category = item.category || null;
+  return Object.keys(changes).length > 0 ? changes : null;
 }
 
 export function GroceryListEditor({
@@ -31,7 +34,6 @@ export function GroceryListEditor({
   initialName = "Untitled grocery list",
   listId,
   needsInitialSave = listId === undefined,
-  canSave = true,
   initialSaveState = "idle",
   onSaved,
 }: {
@@ -39,7 +41,6 @@ export function GroceryListEditor({
   initialName?: string;
   listId?: string;
   needsInitialSave?: boolean;
-  canSave?: boolean;
   initialSaveState?: "idle" | "saved";
   onSaved?: () => void;
 }) {
@@ -58,6 +59,8 @@ export function GroceryListEditor({
   >(initialSaveState);
   const [requestId] = useState(() => crypto.randomUUID());
   const isPhone = useIsPhone();
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const savedMessageRef = useRef<HTMLParagraphElement>(null);
   const persistedItemIds = useMemo(
     () => new Set(listId === undefined ? [] : serverItems.map((item) => item.id)),
     [listId, serverItems],
@@ -77,13 +80,16 @@ export function GroceryListEditor({
           const previous = previousById.get(item.id);
           const next = nextById.get(item.id);
           if (!previous || !next) return item;
-          // A row not edited here takes the server's version whole (for
-          // example new amounts from "Update from plan"); an edited row keeps
-          // its local edits and takes only the check mark.
-          if (sameItem(item, previous)) return next;
-          return previous.checked !== next.checked
-            ? { ...item, checked: next.checked }
-            : item;
+          // Fields not edited here take the server's value (for example new
+          // amounts from "Update from plan"); fields edited here keep the
+          // local edit, so the next save sends only those.
+          const merged = { ...next };
+          for (const field of EDITABLE_FIELDS) {
+            if (item[field] !== previous[field]) merged[field] = item[field];
+          }
+          merged.checked =
+            previous.checked !== next.checked ? next.checked : item.checked;
+          return merged;
         }),
       ...initialItems.filter((item) => !previousById.has(item.id)),
     ]);
@@ -102,6 +108,16 @@ export function GroceryListEditor({
       ),
     [items],
   );
+
+  // A save remounts this editor, which drops focus from the save button; move
+  // it to the confirmation so keyboard users keep their place and hear it.
+  useEffect(() => {
+    if (initialSaveState === "saved") savedMessageRef.current?.focus();
+  }, [initialSaveState]);
+
+  useEffect(() => {
+    if (removed) undoRef.current?.focus();
+  }, [removed]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -182,6 +198,23 @@ export function GroceryListEditor({
 
   async function persistList() {
     setSaveState("saving");
+    const savedById = new Map(serverItems.map((item) => [item.id, item]));
+    const changedItems = items.flatMap<SaveItem>((item) => {
+      const saved = persistedItemIds.has(item.id) ? savedById.get(item.id) : undefined;
+      if (saved === undefined) {
+        return [{
+          name: item.name,
+          quantityText: item.quantity || null,
+          unit: item.unit || null,
+          category: item.category || null,
+          isChecked: item.checked,
+        }];
+      }
+      const changes = savedChanges(item, saved);
+      return changes === null
+        ? []
+        : [{ itemId: item.id as Id<"groceryListItems">, ...changes }];
+    });
     try {
       const savedListId = await saveList({
         listId: listId as Id<"groceryLists"> | undefined,
@@ -190,18 +223,7 @@ export function GroceryListEditor({
         removedItemIds: [...persistedItemIds].filter(
           (id) => !items.some((item) => item.id === id),
         ) as Id<"groceryListItems">[],
-        items: items.map((item, index) => ({
-          itemId: persistedItemIds.has(item.id)
-            ? (item.id as Id<"groceryListItems">)
-            : undefined,
-          name: item.name,
-          quantityText: item.quantity || null,
-          unit: item.unit || null,
-          category: item.category || null,
-          notes: null,
-          isChecked: item.checked,
-          sortOrder: index + 1,
-        })),
+        items: changedItems,
       });
       setDirty(false);
       setSaveState("saved");
@@ -218,7 +240,7 @@ export function GroceryListEditor({
     (!dirty && !needsInitialSave);
   const saveLabel =
     saveState === "saving" ? "Saving…" : needsInitialSave ? "Save list" : "Update list";
-  const showBar = isPhone && canSave && dirty && saveState !== "saved";
+  const showBar = isPhone && dirty && saveState !== "saved";
 
   return (
     <div className={`grid gap-6 xl:grid-cols-[1fr_320px]${showBar ? " has-unsaved-bar" : ""}`}>
@@ -261,9 +283,9 @@ export function GroceryListEditor({
               {category}
             </h2>
             <Card>
-              <CardContent className="grocery-items divide-y divide-border">
+              <ul className="card-content grocery-items divide-y divide-border">
                 {categoryItems.map((item) => (
-                  <div className="grocery-row" key={item.id}>
+                  <li className="grocery-row" key={item.id}>
                     <Checkbox
                       checked={item.checked}
                       onCheckedChange={(checked) =>
@@ -277,7 +299,7 @@ export function GroceryListEditor({
                       onChange={(event) =>
                         updateItem(item.id, { name: event.target.value })
                       }
-                      aria-label="Ingredient"
+                      aria-label={`Name for ${item.name || "new item"}`}
                     />
                     <Input
                       className="quantity-input"
@@ -312,9 +334,9 @@ export function GroceryListEditor({
                         {item.planAmount && `Plan now needs ${item.planAmount}`}
                       </p>
                     )}
-                  </div>
+                  </li>
                 ))}
-              </CardContent>
+              </ul>
             </Card>
           </section>
         ))}
@@ -335,30 +357,30 @@ export function GroceryListEditor({
                 }}
               />
             </div>
-            {canSave && (
-              <Button className="mt-5 w-full" onClick={persistList} disabled={saveDisabled}>
-                <Save size={17} />
-                {saveLabel}
-              </Button>
-            )}
-            {saveState === "saved" && (
-              <p className="mt-3 text-sm font-bold text-primary" role="status">
-                List saved.
-              </p>
-            )}
-            {dirty && saveState === "idle" && (
-              <UnsavedNotice className="mt-3" role="status" />
-            )}
-            {checkError && (
-              <p className="mt-3 text-sm font-bold text-red-700" role="alert">
-                Couldn&apos;t save that check mark. Try again.
-              </p>
-            )}
-            {saveState === "error" && (
-              <p className="mt-3 text-sm font-bold text-red-700" role="alert">
-                Couldn&apos;t save this list. Try again.
-              </p>
-            )}
+            <Button className="mt-5 w-full" onClick={persistList} disabled={saveDisabled}>
+              <Save size={17} />
+              {saveLabel}
+            </Button>
+            <LiveRegion>
+              {saveState === "saved" && (
+                <p ref={savedMessageRef} tabIndex={-1} className="mt-3 text-sm font-bold text-primary">
+                  List saved.
+                </p>
+              )}
+              {dirty && saveState === "idle" && <UnsavedNotice className="mt-3" />}
+            </LiveRegion>
+            <LiveRegion role="alert">
+              {checkError && (
+                <p className="mt-3 text-sm font-bold text-red-700">
+                  Couldn&apos;t save that check mark. Try again.
+                </p>
+              )}
+              {saveState === "error" && (
+                <p className="mt-3 text-sm font-bold text-red-700">
+                  Couldn&apos;t save this list. Try again.
+                </p>
+              )}
+            </LiveRegion>
           </CardContent>
         </Card>
         {removed && (
@@ -366,10 +388,12 @@ export function GroceryListEditor({
             className="rounded-xl border border-border bg-white p-4 text-sm shadow-sm"
             role="status"
           >
-            <p>
+            <p id="grocery-removed-item">
               <strong>{removed.name}</strong> removed.
             </p>
             <Button
+              ref={undoRef}
+              aria-describedby="grocery-removed-item"
               variant="ghost"
               size="sm"
               className="mt-2"

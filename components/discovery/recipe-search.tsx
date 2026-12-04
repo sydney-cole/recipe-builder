@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { announceRecipeImport } from "@/lib/recipe-import-events";
+import { importQueueErrorMessage } from "@/lib/recipe-import-errors";
 
 type SearchResult = {
   url: string;
@@ -29,6 +30,9 @@ function searchErrorMessage(error: unknown) {
       : undefined;
   if (code === "search_quota_exceeded") {
     return "Recipe search has reached its limit for now. You can still paste a recipe link below.";
+  }
+  if (code === "search_rate_limited") {
+    return "You’ve run a lot of searches in the last hour. Try again later, or paste a recipe link below.";
   }
   if (code === "search_not_configured") {
     return "Recipe search isn’t set up yet. You can still paste a recipe link below.";
@@ -82,8 +86,8 @@ export function RecipeSearch() {
       announceRecipeImport(queuedImportId);
       setImportId(queuedImportId);
       setDialogOpen(true);
-    } catch {
-      setError("We couldn’t import that recipe. Please try another result.");
+    } catch (error) {
+      setError(importQueueErrorMessage(error, "We couldn’t import that recipe. Please try another result."));
     } finally {
       setQueueingUrl(null);
     }
@@ -114,13 +118,13 @@ export function RecipeSearch() {
           </Button>
         </form>
         {error && (
-          <Alert className="mt-3 border-red-200 bg-red-50" role="alert">
+          <Alert variant="destructive" className="mt-3">
             <AlertTitle>Search unavailable</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
         <p className="sr-only" role="status">
-          {results !== null && results.length > 0 ? `${results.length} ${results.length === 1 ? "recipe" : "recipes"} found for ${searchedQuery}` : ""}
+          {results === null ? "" : results.length > 0 ? `${results.length} ${results.length === 1 ? "recipe" : "recipes"} found for ${searchedQuery}` : `No recipes found for ${searchedQuery}`}
         </p>
         {results !== null && results.length === 0 && (
           <Alert className="mt-5">
