@@ -54,7 +54,7 @@ Use these screenshots only as visual research. Do not copy their logos, photogra
 
 The frontend scaffold must make these five capabilities first-class. Navigation, routes, reusable components, and application states should be created around them even before every backend operation is connected.
 
-1. **Email a recipe to PerfectPlate.** A user can send or forward an email containing a recipe link or recipe page to their assigned PerfectPlate inbox. The application shows receipt, Firecrawl extraction progress, parsed ingredients and instructions, failures, and the resulting recipe review screen.
+1. **Email a recipe to PerfectPlate.** A user can send or forward an email containing a recipe link or recipe page to the shared PerfectPlate inbox from their verified account email address. The application shows receipt, Firecrawl extraction progress, parsed ingredients and instructions, failures, and the resulting recipe review screen.
 2. **Discover recipes by intent.** A user can ask for recipe ideas using ingredients they already have, a mood or craving, or a recipe type. Results explain why each suggestion matches and expose a clear `Add to Recipe Book` action.
 3. **Recipe Book.** Saved recipes live in a section titled exactly **Recipe Book**. Each saved recipe can add all needed ingredients—or a user-selected subset—to a grocery list.
 4. **Food-blog subscriptions.** A dedicated **Subscriptions** tab lets a user ask the email agent to subscribe to food blogs, view subscription status, and review recipes received from those subscriptions.
@@ -352,8 +352,8 @@ Active navigation uses a `--primary-soft` background, `--primary` icon/text, and
 ### Email recipe intake and manual import
 
 - Single-purpose page with a maximum 680px content width.
-- Lead with the user's assigned recipe inbox, a copy button, and concise forwarding instructions.
-- Never hardcode or expose another user's inbox. Load the address only for the authenticated account.
+- Lead with the shared recipe inbox address, a copy button, and concise forwarding instructions, including that forwards must come from the user's account email.
+- Never hardcode the inbox address. Load it from the deployment's configuration, and only for an authenticated account.
 - Provide two intake methods: `Email a recipe` as the primary path and `Paste a URL` as the secondary path.
 - The email path shows recent inbound messages and their states: Received, Finding link, Scraping, Ready to review, or Needs attention.
 - The URL path uses a large URL field and accent-colored `Import recipe` action.

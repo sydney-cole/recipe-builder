@@ -1,14 +1,13 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { components, internal } from "./_generated/api";
+import { components } from "./_generated/api";
 import {
-  internalAction,
   internalMutation,
   mutation,
   query,
   type MutationCtx,
 } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   optionalStringField,
   primaryRecipeLinkFromMessage,
@@ -40,99 +39,22 @@ function messageTimestamp(message: unknown) {
   return Number.isFinite(parsed) ? parsed : Date.now();
 }
 
+function senderEmail(message: unknown) {
+  const rawSender = optionalStringField(message, "from")?.trim().toLowerCase();
+  if (!rawSender) return undefined;
+  const bracketedAddress = rawSender.match(/<([^<>]+)>/)?.[1]?.trim();
+  const address = bracketedAddress ?? rawSender;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) ? address : undefined;
+}
+
 export const currentInbox = query({
   args: {},
   returns: v.union(v.null(), v.object({ email: v.string() })),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return null;
-    const inbox = await ctx.db
-      .query("userInboxes")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    return inbox === null ? null : { email: inbox.email };
-  },
-});
-
-/**
- * Starts creating the user's private recipe inbox if they don't have one.
- * Its address is unguessable, and mail is attributed by the inbox it arrives
- * at, because a From header can be forged.
- */
-export const ensureInbox = mutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const userId = await requireUser(ctx);
-    const existing = await ctx.db
-      .query("userInboxes")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    if (existing === null) {
-      await ctx.scheduler.runAfter(0, internal.email.createUserInbox, { userId });
-    }
-    return null;
-  },
-});
-
-const INBOX_NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-function randomInboxName() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return `recipes-${[...bytes].map((byte) => INBOX_NAME_ALPHABET[byte % INBOX_NAME_ALPHABET.length]).join("")}`;
-}
-
-export const createUserInbox = internalAction({
-  args: { userId: v.id("users") },
-  returns: v.null(),
-  handler: async (ctx, { userId }) => {
-    // The client id makes creation idempotent, so a repeated request returns
-    // the inbox already made for this user.
-    const inbox: { inbox_id: string; email: string } = await ctx.runAction(
-      components.agentmail.lib.createInbox,
-      {
-        request: {
-          username: randomInboxName(),
-          display_name: "PerfectPlate recipes",
-          client_id: `perfectplate-user-${userId}`,
-        },
-      },
-    );
-    await ctx.runMutation(internal.email.saveUserInbox, {
-      userId,
-      inboxId: inbox.inbox_id,
-      email: inbox.email,
-    });
-    return null;
-  },
-});
-
-export const saveUserInbox = internalMutation({
-  args: { userId: v.id("users"), inboxId: v.string(), email: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { userId, inboxId, email }) => {
-    const user = await ctx.db.get(userId);
-    const existing = await ctx.db
-      .query("userInboxes")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    if (user === null || user.deletionRequestedAt !== undefined) {
-      await ctx.scheduler.runAfter(0, internal.email.deleteRemoteInbox, { inboxId });
-      return null;
-    }
-    if (existing !== null) return null;
-    const now = Date.now();
-    await ctx.db.insert("userInboxes", { userId, inboxId, email, createdAt: now, updatedAt: now });
-    return null;
-  },
-});
-
-export const deleteRemoteInbox = internalAction({
-  args: { inboxId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { inboxId }) => {
-    await ctx.runAction(components.agentmail.lib.deleteInbox, { inboxId });
-    return null;
+    const email = process.env.AGENTMAIL_INBOX_ID?.trim();
+    return email ? { email } : null;
   },
 });
 
@@ -271,15 +193,32 @@ export const queueUrl = mutation({
   },
 });
 
-/** The account whose private inbox received a message, unless it is being deleted. */
-async function inboxOwner(ctx: MutationCtx, inboxId: string) {
-  const inbox = await ctx.db
-    .query("userInboxes")
-    .withIndex("by_inbox", (q) => q.eq("inboxId", inboxId))
-    .unique();
-  if (inbox === null) return null;
-  const user = await ctx.db.get(inbox.userId);
-  return user === null || user.deletionRequestedAt !== undefined ? null : user;
+/** How many `users` rows sharing one address the inbound lookup considers. */
+const MAX_USERS_PER_EMAIL = 10;
+
+/**
+ * The one account that owns `address` right now: its `users.email` matches
+ * and Convex Auth lists the address among its verified emails. `users.email`
+ * alone is not enough, because rows left from before Convex Auth 2.0 or a
+ * row whose address has since changed can carry an address the user no
+ * longer owns. No owner, several, or one being deleted means no attribution.
+ */
+async function verifiedOwnerOf(ctx: MutationCtx, address: string) {
+  const candidates = await ctx.db
+    .query("users")
+    .withIndex("email", (q) => q.eq("email", address))
+    .take(MAX_USERS_PER_EMAIL);
+  const owners: Doc<"users">[] = [];
+  for (const candidate of candidates) {
+    if (candidate.deletionRequestedAt !== undefined) continue;
+    const verified = await ctx.runQuery(components.authEmail.verifiedEmails.getEmails, {
+      userId: candidate._id,
+    });
+    if (verified.some(({ email }) => email.trim().toLowerCase() === address)) {
+      owners.push(candidate);
+    }
+  }
+  return owners.length === 1 ? owners[0] : null;
 }
 
 export const onMessageReceived = internalMutation({
@@ -291,7 +230,16 @@ export const onMessageReceived = internalMutation({
     const inboxId = optionalStringField(message, "inbox_id");
     if (inboxId === undefined) return { queued: 0 };
 
-    const user = await inboxOwner(ctx, inboxId);
+    // AgentMail does not authenticate the From header, so a forged sender can
+    // queue imports for an account; imports are rate limited and reviewed.
+    const configuredInboxId = process.env.AGENTMAIL_INBOX_ID?.trim();
+    if (!configuredInboxId || inboxId.toLowerCase() !== configuredInboxId.toLowerCase()) {
+      return { queued: 0 };
+    }
+
+    const fromAddress = senderEmail(message);
+    if (fromAddress === undefined) return { queued: 0 };
+    const user = await verifiedOwnerOf(ctx, fromAddress);
     if (user === null) return { queued: 0 };
 
     const alreadyHandled = await ctx.db
